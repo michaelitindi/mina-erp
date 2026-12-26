@@ -1,6 +1,5 @@
 'use server'
 
-import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
@@ -9,10 +8,14 @@ import { Decimal } from '@prisma/client/runtime/library'
 import { postToLedger } from '@/lib/finance'
 import { serializeDecimal } from '@/lib/utils'
 import { initializePayment } from '@/lib/payment'
+import { currencyFractionDigits, normalizeCurrencyCode, resolveExchangeRate, roundCurrencyAmount } from '@/lib/currency'
+import { requirePermission } from '@/lib/auth'
 
 const createPaymentSchema = z.object({
   paymentDate: z.coerce.date(),
   amount: z.number().positive(),
+  currencyCode: z.string().length(3).optional(),
+  exchangeRate: z.number().positive().finite().optional(),
   paymentMethod: z.enum(['CASH', 'CHECK', 'CREDIT_CARD', 'BANK_TRANSFER']),
   referenceNumber: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
@@ -68,17 +71,54 @@ export async function getPayments() {
 
 export async function createPayment(input: CreatePaymentInput) {
   const { userId, orgId } = await getOrganization()
-  
+  await requirePermission('finance:write')
   const validated = createPaymentSchema.parse(input)
+  if (validated.invoiceId && validated.billId) {
+    throw new Error('A payment can be linked to an invoice or a bill, not both')
+  }
   const paymentNumber = await generatePaymentNumber(orgId)
 
   // Create payment in a transaction to update invoice/bill paidAmount
   const payment = await prisma.$transaction(async (tx) => {
+    const organization = await tx.organization.findUnique({
+      where: { id: orgId },
+      select: { currency: true },
+    })
+    if (!organization) throw new Error('Organization not found')
+    const baseCurrency = normalizeCurrencyCode(organization.currency)
+    const invoice = validated.invoiceId
+      ? await tx.invoice.findFirst({
+          where: { id: validated.invoiceId, organizationId: orgId, deletedAt: null },
+          select: { id: true, invoiceNumber: true, currencyCode: true, exchangeRate: true, totalAmount: true, paidAmount: true, customer: { select: { companyName: true } } },
+        })
+      : null
+    const bill = validated.billId
+      ? await tx.bill.findFirst({
+          where: { id: validated.billId, organizationId: orgId, deletedAt: null },
+          select: { id: true, billNumber: true, currencyCode: true, exchangeRate: true, totalAmount: true, paidAmount: true, status: true, vendor: { select: { companyName: true } } },
+        })
+      : null
+
+    if (validated.invoiceId && !invoice) throw new Error('Invoice not found')
+    if (validated.billId && !bill) throw new Error('Bill not found')
+    if (bill && bill.status !== 'APPROVED') {
+      throw new Error('The bill must be approved before recording a payment')
+    }
+
+    const documentCurrency = invoice?.currencyCode || bill?.currencyCode
+    const currencyCode = normalizeCurrencyCode(validated.currencyCode || documentCurrency || baseCurrency)
+    if (documentCurrency && currencyCode !== normalizeCurrencyCode(documentCurrency)) {
+      throw new Error('Payment currency must match the linked invoice or bill currency')
+    }
+    const exchangeRate = resolveExchangeRate(currencyCode, baseCurrency, validated.exchangeRate)
+    const amount = roundCurrencyAmount(new Decimal(validated.amount), currencyCode)
     const newPayment = await tx.payment.create({
       data: {
         paymentNumber,
         paymentDate: validated.paymentDate,
-        amount: new Decimal(validated.amount),
+        amount,
+        currencyCode,
+        exchangeRate,
         paymentMethod: validated.paymentMethod,
         referenceNumber: validated.referenceNumber,
         notes: validated.notes,
@@ -90,80 +130,86 @@ export async function createPayment(input: CreatePaymentInput) {
     })
 
     // Update invoice paid amount if linked
-    if (validated.invoiceId) {
-      const invoice = await tx.invoice.findUnique({
-        where: { id: validated.invoiceId },
-        select: { paidAmount: true, totalAmount: true }
-      })
-      
-      if (invoice) {
-        const newPaidAmount = Number(invoice.paidAmount) + validated.amount
-        const newStatus = newPaidAmount >= Number(invoice.totalAmount) ? 'PAID' : 'SENT'
+    if (invoice) {
+      const newPaidAmount = new Decimal(invoice.paidAmount).add(amount)
+        const newStatus = newPaidAmount.greaterThanOrEqualTo(invoice.totalAmount) ? 'PAID' : 'SENT'
         
         await tx.invoice.update({
-          where: { id: validated.invoiceId },
+          where: { id: invoice.id },
           data: {
-            paidAmount: new Decimal(newPaidAmount),
+            paidAmount: newPaidAmount,
             status: newStatus,
           }
         })
-      }
     }
 
     // Update bill paid amount if linked
-    if (validated.billId) {
-      const bill = await tx.bill.findUnique({
-        where: { id: validated.billId },
-        select: { paidAmount: true, totalAmount: true }
-      })
-      
-      if (bill) {
-        const newPaidAmount = Number(bill.paidAmount) + validated.amount
-        const newStatus = newPaidAmount >= Number(bill.totalAmount) ? 'PAID' : 'APPROVED'
+    if (bill) {
+      const newPaidAmount = new Decimal(bill.paidAmount).add(amount)
+        const newStatus = newPaidAmount.greaterThanOrEqualTo(bill.totalAmount) ? 'PAID' : 'APPROVED'
         
         await tx.bill.update({
-          where: { id: validated.billId },
+          where: { id: bill.id },
           data: {
-            paidAmount: new Decimal(newPaidAmount),
+            paidAmount: newPaidAmount,
             status: newStatus,
           }
         })
-      }
     }
 
     // Post to General Ledger
-    if (validated.invoiceId) {
-      const invoice = await tx.invoice.findUnique({
-        where: { id: validated.invoiceId },
-        include: { customer: { select: { companyName: true } } }
-      })
-      
+    if (invoice) {
+      const invoiceRate = resolveExchangeRate(
+        invoice.currencyCode || baseCurrency,
+        baseCurrency,
+        invoice.exchangeRate || undefined
+      )
+      const cashBase = roundCurrencyAmount(amount.mul(exchangeRate), baseCurrency)
+      const receivableBase = roundCurrencyAmount(amount.mul(invoiceRate), baseCurrency)
+      const fxDifference = cashBase.sub(receivableBase).abs()
       await postToLedger(tx, {
         organizationId: orgId,
         transactionDate: validated.paymentDate,
-        description: `Payment for Invoice ${invoice?.invoiceNumber} - ${invoice?.customer.companyName}`,
-        referenceNumber: validated.referenceNumber || paymentNumber,
+        description: `Payment for Invoice ${invoice.invoiceNumber} - ${invoice.customer.companyName}`,
+        referenceNumber: paymentNumber,
         userId,
+        currencyCode,
+        exchangeRate,
         entries: [
-          { accountNumber: '1010', debit: validated.amount, description: 'Checking Account (Receipt)' },
-          { accountNumber: '1100', credit: validated.amount, description: 'Accounts Receivable' }
+          { accountNumber: '1010', debit: amount, baseDebit: cashBase, description: 'Checking Account (Receipt)' },
+          { accountNumber: '1100', credit: amount, baseCredit: receivableBase, description: 'Accounts Receivable' },
+          ...(fxDifference.isZero()
+            ? []
+            : cashBase.greaterThan(receivableBase)
+              ? [{ accountNumber: '4300', credit: 0, baseCredit: fxDifference, description: 'Realized Foreign Exchange Gain' }]
+              : [{ accountNumber: '5901', debit: 0, baseDebit: fxDifference, description: 'Realized Foreign Exchange Loss' }])
         ]
       })
-    } else if (validated.billId) {
-      const bill = await tx.bill.findUnique({
-        where: { id: validated.billId },
-        include: { vendor: { select: { companyName: true } } }
-      })
-
+    } else if (bill) {
+      const billRate = resolveExchangeRate(
+        bill.currencyCode || baseCurrency,
+        baseCurrency,
+        bill.exchangeRate || undefined
+      )
+      const payableBase = roundCurrencyAmount(amount.mul(billRate), baseCurrency)
+      const cashBase = roundCurrencyAmount(amount.mul(exchangeRate), baseCurrency)
+      const fxDifference = cashBase.sub(payableBase).abs()
       await postToLedger(tx, {
         organizationId: orgId,
         transactionDate: validated.paymentDate,
-        description: `Payment for Bill ${bill?.billNumber} - ${bill?.vendor.companyName}`,
-        referenceNumber: validated.referenceNumber || paymentNumber,
+        description: `Payment for Bill ${bill.billNumber} - ${bill.vendor.companyName}`,
+        referenceNumber: paymentNumber,
         userId,
+        currencyCode,
+        exchangeRate,
         entries: [
-          { accountNumber: '2000', debit: validated.amount, description: 'Accounts Payable' },
-          { accountNumber: '1010', credit: validated.amount, description: 'Checking Account (Payment)' }
+          { accountNumber: '2000', debit: amount, baseDebit: payableBase, description: 'Accounts Payable' },
+          { accountNumber: '1010', credit: amount, baseCredit: cashBase, description: 'Checking Account (Payment)' },
+          ...(fxDifference.isZero()
+            ? []
+            : cashBase.greaterThan(payableBase)
+              ? [{ accountNumber: '5901', debit: 0, baseDebit: fxDifference, description: 'Realized Foreign Exchange Loss' }]
+              : [{ accountNumber: '4300', credit: 0, baseCredit: fxDifference, description: 'Realized Foreign Exchange Gain' }])
         ]
       })
     }
@@ -188,6 +234,7 @@ export async function createPayment(input: CreatePaymentInput) {
 
 export async function deletePayment(id: string) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
 
   const existing = await prisma.payment.findFirst({
     where: { id, organizationId: orgId, deletedAt: null }
@@ -199,10 +246,49 @@ export async function deletePayment(id: string) {
 
   // Reverse the payment in a transaction
   await prisma.$transaction(async (tx) => {
+    const organization = await tx.organization.findUnique({
+      where: { id: orgId },
+      select: { currency: true },
+    })
+    if (!organization) throw new Error('Organization not found')
+
+    const ledgerTransaction = await tx.transaction.findFirst({
+      where: {
+        organizationId: orgId,
+        referenceNumber: existing.paymentNumber,
+        status: 'POSTED',
+        deletedAt: null,
+      },
+      include: { entries: { include: { account: { select: { accountNumber: true } } } } },
+    })
+    if ((existing.invoiceId || existing.billId) && !ledgerTransaction) {
+      throw new Error('Cannot delete this payment because its ledger posting cannot be found')
+    }
+
+    if (ledgerTransaction) {
+      await postToLedger(tx, {
+        organizationId: orgId,
+        transactionDate: new Date(),
+        description: `Reversal of payment ${existing.paymentNumber}`,
+        referenceNumber: `${existing.paymentNumber}-REV`,
+        userId,
+        currencyCode: ledgerTransaction.currencyCode || organization.currency,
+        exchangeRate: ledgerTransaction.exchangeRate || 1,
+        entries: ledgerTransaction.entries.map((entry) => ({
+          accountNumber: entry.account.accountNumber,
+          debit: entry.currencyCredit ?? entry.credit,
+          credit: entry.currencyDebit ?? entry.debit,
+          baseDebit: entry.credit,
+          baseCredit: entry.debit,
+          description: `Reversal: ${entry.description || ledgerTransaction.description}`,
+        })),
+      })
+    }
+
     // Reverse invoice paid amount if linked
     if (existing.invoiceId) {
-      const invoice = await tx.invoice.findUnique({
-        where: { id: existing.invoiceId },
+      const invoice = await tx.invoice.findFirst({
+        where: { id: existing.invoiceId, organizationId: orgId },
         select: { paidAmount: true }
       })
       
@@ -220,8 +306,8 @@ export async function deletePayment(id: string) {
 
     // Reverse bill paid amount if linked
     if (existing.billId) {
-      const bill = await tx.bill.findUnique({
-        where: { id: existing.billId },
+      const bill = await tx.bill.findFirst({
+        where: { id: existing.billId, organizationId: orgId },
         select: { paidAmount: true }
       })
       
@@ -267,9 +353,11 @@ export async function payInvoiceOnline(
   provider: 'STRIPE' | 'PAYSTACK' | 'FLUTTERWAVE',
   callbackUrl: string
 ) {
-  const invoice = await prisma.invoice.findUnique({
-    where: { id: invoiceId },
-    include: { customer: true }
+  const { orgId } = await getOrganization()
+  await requirePermission('finance:write')
+  const invoice = await prisma.invoice.findFirst({
+    where: { id: invoiceId, organizationId: orgId, deletedAt: null },
+    include: { customer: true, organization: { select: { currency: true } } }
   })
   if (!invoice) throw new Error('Invoice not found')
 
@@ -288,13 +376,16 @@ export async function payInvoiceOnline(
   const secretKey = config.secretKey || ''
   const publicKey = config.publicKey || ''
 
-  const amountInCents = Math.round(Number(invoice.totalAmount) * 100)
+  const currencyCode = normalizeCurrencyCode(invoice.currencyCode || invoice.organization.currency)
+  const amountInSmallestUnit = Math.round(
+    Number(invoice.totalAmount) * 10 ** currencyFractionDigits(currencyCode)
+  )
   
   const paymentParams = {
     orderId: invoice.id,
     orderNumber: invoice.invoiceNumber,
-    amount: amountInCents,
-    currency: 'USD',
+    amount: amountInSmallestUnit,
+    currency: currencyCode,
     customerEmail: invoice.customer.email || 'customer@example.com',
     customerName: invoice.customer.companyName || invoice.customer.contactPerson || 'Customer',
     description: `Payment for Invoice ${invoice.invoiceNumber}`,
@@ -333,13 +424,17 @@ export async function reconcilePaymentWebhook({
   amount: number
   reference: string
   provider: string
-  metadata: Record<string, any>
+  metadata: {
+    invoiceId?: string
+    orderId?: string
+    type?: string
+  }
 }) {
   if (metadata.invoiceId || metadata.type === 'INVOICE') {
     const invoiceId = metadata.invoiceId
     const invoice = await prisma.invoice.findUnique({
       where: { id: invoiceId },
-      include: { customer: true }
+      include: { customer: true, organization: { select: { currency: true } } }
     })
     if (!invoice) {
       console.log('Invoice not found for reconciliation:', invoiceId)
@@ -363,6 +458,14 @@ export async function reconcilePaymentWebhook({
       const lastNum = parseInt(lastPayment.paymentNumber.replace('PAY-', '')) || 0
       paymentNumber = `PAY-${String(lastNum + 1).padStart(6, '0')}`
     }
+    const baseCurrency = normalizeCurrencyCode(invoice.organization.currency)
+    const currencyCode = normalizeCurrencyCode(invoice.currencyCode || baseCurrency)
+    const exchangeRate = resolveExchangeRate(
+      currencyCode,
+      baseCurrency,
+      invoice.exchangeRate || undefined
+    )
+    const paymentAmount = roundCurrencyAmount(new Decimal(amount), currencyCode)
 
     await prisma.$transaction(async (tx) => {
       await tx.payment.create({
@@ -370,7 +473,9 @@ export async function reconcilePaymentWebhook({
           organizationId: invoice.organizationId,
           paymentNumber,
           paymentDate: new Date(),
-          amount: new Decimal(amount),
+          amount: paymentAmount,
+          currencyCode,
+          exchangeRate,
           paymentMethod: 'CREDIT_CARD',
           referenceNumber: reference,
           notes: `Auto-reconciled online payment via ${provider}`,
@@ -379,12 +484,12 @@ export async function reconcilePaymentWebhook({
         }
       })
 
-      const newPaidAmount = Number(invoice.paidAmount) + amount
-      const newStatus = newPaidAmount >= Number(invoice.totalAmount) ? 'PAID' : 'SENT'
+      const newPaidAmount = new Decimal(invoice.paidAmount).add(paymentAmount)
+      const newStatus = newPaidAmount.greaterThanOrEqualTo(invoice.totalAmount) ? 'PAID' : 'SENT'
       await tx.invoice.update({
         where: { id: invoice.id },
         data: {
-          paidAmount: new Decimal(newPaidAmount),
+          paidAmount: newPaidAmount,
           status: newStatus
         }
       })
@@ -393,11 +498,13 @@ export async function reconcilePaymentWebhook({
         organizationId: invoice.organizationId,
         transactionDate: new Date(),
         description: `Online Payment for Invoice ${invoice.invoiceNumber} - ${invoice.customer.companyName}`,
-        referenceNumber: reference,
+        referenceNumber: paymentNumber,
         userId: invoice.createdBy,
+        currencyCode,
+        exchangeRate,
         entries: [
-          { accountNumber: '1010', debit: amount, description: `${provider} checking receipt` },
-          { accountNumber: '1100', credit: amount, description: 'Accounts Receivable' }
+          { accountNumber: '1010', debit: paymentAmount, description: `${provider} checking receipt` },
+          { accountNumber: '1100', credit: paymentAmount, description: 'Accounts Receivable' }
         ]
       })
     })

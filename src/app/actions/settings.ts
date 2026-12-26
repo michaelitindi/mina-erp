@@ -4,6 +4,7 @@ import { auth, clerkClient } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
+import { isAdmin } from '@/lib/roles'
 import { z } from 'zod'
 
 const updateEtimsSchema = z.object({
@@ -17,7 +18,7 @@ const updateEtimsSchema = z.object({
 type UpdateEtimsInput = z.infer<typeof updateEtimsSchema>
 
 async function getOrganization() {
-  const { userId, orgId } = await auth()
+  const { userId, orgId, orgRole } = await auth()
   if (!userId || !orgId) throw new Error('Unauthorized')
 
   const org = await prisma.organization.findUnique({
@@ -25,11 +26,12 @@ async function getOrganization() {
   })
 
   if (!org) throw new Error('Organization not found')
-  return { userId, orgId: org.id, existing: org }
+  return { userId, orgId: org.id, orgRole, existing: org }
 }
 
 export async function updateEtimsSettings(input: UpdateEtimsInput) {
-  const { userId, orgId, existing } = await getOrganization()
+  const { userId, orgId, orgRole, existing } = await getOrganization()
+  if (!isAdmin(orgRole)) throw new Error('Forbidden')
   const validated = updateEtimsSchema.parse(input)
 
   const updated = await prisma.organization.update({
@@ -64,7 +66,8 @@ export async function updateEtimsSettings(input: UpdateEtimsInput) {
 }
 
 export async function getOrganizationSettings() {
-  const { orgId } = await getOrganization()
+  const { orgId, orgRole } = await getOrganization()
+  if (!isAdmin(orgRole)) throw new Error('Forbidden')
   return prisma.organization.findUnique({
     where: { id: orgId },
     select: {
@@ -124,7 +127,8 @@ export async function getFullOrganizationSettings() {
 }
 
 export async function updateOrganizationProfile(input: UpdateProfileInput) {
-  const { userId, orgId, existing } = await getOrganization()
+  const { userId, orgId, orgRole, existing } = await getOrganization()
+  if (!isAdmin(orgRole)) throw new Error('Forbidden')
   const validated = updateProfileSchema.parse(input)
 
   // Sync to Clerk

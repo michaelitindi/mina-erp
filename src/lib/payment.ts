@@ -10,7 +10,7 @@ export interface PaymentConfig {
   publicKey?: string
   secretKey?: string
   storeId?: string // For LemonSqueezy
-  config?: any
+  config?: Record<string, string>
 }
 
 export interface PaymentInitParams {
@@ -268,10 +268,10 @@ export async function initMpesaPayment(config: PaymentConfig, params: PaymentIni
       success: false,
       error: result.error || 'Failed to initiate M-Pesa payment'
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       success: false,
-      error: err.message || 'M-Pesa initialization error'
+      error: err instanceof Error ? err.message : 'M-Pesa initialization error'
     }
   }
 }
@@ -320,13 +320,25 @@ export async function verifyPaystackPayment(reference: string, secretKey: string
   }
 }
 
-export async function verifyFlutterwavePayment(transactionId: string, secretKey: string): Promise<{ success: boolean; status?: string }> {
+export async function verifyFlutterwavePayment(transactionId: string, secretKey: string): Promise<{
+  success: boolean
+  status?: string
+  txRef?: string
+  amount?: number
+  currency?: string
+}> {
   try {
     const response = await fetch(`https://api.flutterwave.com/v3/transactions/${transactionId}/verify`, {
       headers: { 'Authorization': `Bearer ${secretKey}` },
     })
     const data = await response.json()
-    return { success: data.data?.status === 'successful', status: data.data?.status }
+    return {
+      success: data.data?.status === 'successful',
+      status: data.data?.status,
+      txRef: data.data?.tx_ref,
+      amount: typeof data.data?.amount === 'number' ? data.data.amount : undefined,
+      currency: data.data?.currency,
+    }
   } catch {
     return { success: false }
   }

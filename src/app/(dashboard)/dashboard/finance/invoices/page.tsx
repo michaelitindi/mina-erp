@@ -27,13 +27,16 @@ export default async function InvoicesPage() {
 
   const stats = {
     total: invoices.length,
-    draft: invoices.filter((i: any) => i.status === 'DRAFT').length,
-    sent: invoices.filter((i: any) => i.status === 'SENT').length,
-    paid: invoices.filter((i: any) => i.status === 'PAID').length,
-    overdue: invoices.filter((i: any) => i.status === 'OVERDUE').length,
-    totalAmount: invoices.reduce((sum: number, i: any) => sum + Number(i.totalAmount), 0),
-    paidAmount: invoices.filter((i: any) => i.status === 'PAID').reduce((sum: number, i: any) => sum + Number(i.totalAmount), 0),
-    pendingAmount: invoices.filter((i: any) => ['DRAFT', 'SENT', 'OVERDUE'].includes(i.status)).reduce((sum: number, i: any) => sum + Number(i.totalAmount), 0),
+    draft: invoices.filter(invoice => invoice.status === 'DRAFT').length,
+    sent: invoices.filter(invoice => invoice.status === 'SENT').length,
+    paid: invoices.filter(invoice => invoice.status === 'PAID').length,
+    overdue: invoices.filter(invoice => invoice.status === 'OVERDUE').length,
+    totalAmount: invoices.reduce((sum, invoice) =>
+      sum + Number(invoice.totalAmount) * Number(invoice.exchangeRate || 1), 0),
+    paidAmount: invoices.filter(invoice => invoice.status === 'PAID').reduce((sum, invoice) =>
+      sum + Number(invoice.totalAmount) * Number(invoice.exchangeRate || 1), 0),
+    pendingAmount: invoices.filter(invoice => ['DRAFT', 'SENT', 'OVERDUE'].includes(invoice.status)).reduce((sum, invoice) =>
+      sum + Number(invoice.totalAmount) * Number(invoice.exchangeRate || 1), 0),
   }
 
 

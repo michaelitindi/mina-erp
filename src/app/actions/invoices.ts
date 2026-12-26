@@ -1,6 +1,5 @@
 'use server'
 
-import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
@@ -9,6 +8,8 @@ import { Decimal } from '@prisma/client/runtime/library'
 import { postToLedger } from '@/lib/finance'
 import { validateWithEtims } from '@/lib/etims'
 import { serializeDecimal } from '@/lib/utils'
+import { currencyFractionDigits, normalizeCurrencyCode, resolveExchangeRate, roundCurrencyAmount } from '@/lib/currency'
+import { requirePermission } from '@/lib/auth'
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
 
@@ -92,41 +93,67 @@ export async function processInvoiceCreation(
   userId: string,
   input: CreateInvoiceInput
 ) {
+  const activeOrganization = await getOrganization()
+  await requirePermission('finance:write')
+  if (activeOrganization.orgId !== orgId || activeOrganization.userId !== userId) {
+    throw new Error('Forbidden: organization or user context mismatch')
+  }
+  const validatedInput = createInvoiceSchema.parse(input)
+
+  const organization = await prisma.organization.findUnique({
+    where: { id: orgId },
+    select: { currency: true },
+  })
+  if (!organization) throw new Error('Organization not found')
+  const baseCurrency = normalizeCurrencyCode(organization.currency)
+  const currencyCode = normalizeCurrencyCode(validatedInput.currencyCode || baseCurrency)
+  const exchangeRate = resolveExchangeRate(currencyCode, baseCurrency, validatedInput.exchangeRate)
+  const currencyDigits = currencyFractionDigits(currencyCode)
+
   const invoiceNumber = await generateInvoiceNumber(orgId)
 
-  // Calculate totals
-  let subtotal = 0
-  let taxAmount = 0
+  let subtotal = new Decimal(0)
+  let taxAmount = new Decimal(0)
   
-  const lineItemsWithAmount = input.lineItems.map(item => {
-    const amount = item.quantity * item.unitPrice
-    const tax = amount * (item.taxRate / 100)
-    subtotal += amount
-    taxAmount += tax
+  const lineItemsWithAmount = validatedInput.lineItems.map(item => {
+    const quantity = new Decimal(item.quantity)
+    const unitPrice = new Decimal(item.unitPrice)
+    const amount = roundCurrencyAmount(quantity.mul(unitPrice), currencyCode)
+    const tax = roundCurrencyAmount(amount.mul(item.taxRate).div(100), currencyCode)
+    subtotal = subtotal.add(amount)
+    taxAmount = taxAmount.add(tax)
     return {
       description: item.description,
       sku: item.sku,
-      productId: (item as any).productId,
-      quantity: new Decimal(item.quantity),
-      unitPrice: new Decimal(item.unitPrice),
+      productId: item.productId,
+      quantity,
+      unitPrice: unitPrice.toDecimalPlaces(currencyDigits, Decimal.ROUND_HALF_UP),
       taxRate: new Decimal(item.taxRate),
-      amount: new Decimal(amount),
+      amount,
     }
   })
 
-  const totalAmount = subtotal + taxAmount
+  const totalAmount = subtotal.add(taxAmount)
 
   const invoice = await prisma.$transaction(async (tx) => {
+    const customer = await tx.customer.findFirst({
+      where: { id: validatedInput.customerId, organizationId: orgId, deletedAt: null },
+      select: { id: true },
+    })
+    if (!customer) throw new Error('Customer not found')
+
     const newInvoice = await tx.invoice.create({
       data: {
         invoiceNumber,
-        customerId: input.customerId,
-        invoiceDate: input.invoiceDate,
-        dueDate: input.dueDate,
-        subtotal: new Decimal(subtotal),
-        taxAmount: new Decimal(taxAmount),
-        totalAmount: new Decimal(totalAmount),
-        notes: input.notes,
+        customerId: validatedInput.customerId,
+        invoiceDate: validatedInput.invoiceDate,
+        dueDate: validatedInput.dueDate,
+        currencyCode,
+        exchangeRate,
+        subtotal,
+        taxAmount,
+        totalAmount,
+        notes: validatedInput.notes,
         organizationId: orgId,
         createdBy: userId,
         lineItems: {
@@ -142,14 +169,16 @@ export async function processInvoiceCreation(
     // Post to General Ledger
     await postToLedger(tx, {
       organizationId: orgId,
-      transactionDate: input.invoiceDate,
+      transactionDate: validatedInput.invoiceDate,
       description: `Invoice ${invoiceNumber} - ${newInvoice.customer.companyName}`,
       referenceNumber: invoiceNumber,
       userId,
+      currencyCode,
+      exchangeRate,
       entries: [
         { accountNumber: '1100', debit: totalAmount, description: 'Accounts Receivable' },
         { accountNumber: '4000', credit: subtotal, description: 'Sales Revenue' },
-        ...(taxAmount > 0 ? [{ accountNumber: '2100', credit: taxAmount, description: 'Tax Payable (Accrued)' }] : [])
+        ...(taxAmount.greaterThan(0) ? [{ accountNumber: '2100', credit: taxAmount, description: 'Tax Payable (Accrued)' }] : [])
       ]
     })
 
@@ -173,6 +202,7 @@ export async function processInvoiceCreation(
 
 export async function createInvoice(input: CreateInvoiceInput) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
   const validated = createInvoiceSchema.parse(input)
   const invoice = await processInvoiceCreation(orgId, userId, validated)
   
@@ -182,6 +212,7 @@ export async function createInvoice(input: CreateInvoiceInput) {
 
 export async function updateInvoiceStatus(id: string, status: string) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
 
   const existing = await prisma.invoice.findFirst({
     where: { id, organizationId: orgId, deletedAt: null }
@@ -210,6 +241,7 @@ export async function updateInvoiceStatus(id: string, status: string) {
 
 export async function deleteInvoice(id: string) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
 
   const existing = await prisma.invoice.findFirst({
     where: { id, organizationId: orgId, deletedAt: null }

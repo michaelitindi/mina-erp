@@ -1,11 +1,11 @@
 'use server'
 
-import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
 import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
+import { requirePermission } from '@/lib/auth'
 
 const lineItemSchema = z.object({
   accountId: z.string().min(1),
@@ -52,7 +52,14 @@ export async function getBudget(id: string) {
 
 export async function createBudget(input: CreateBudgetInput) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
   const validated = createBudgetSchema.parse(input)
+  const accountIds = [...new Set(validated.lineItems.map(item => item.accountId))]
+  const accounts = await prisma.account.findMany({
+    where: { id: { in: accountIds }, organizationId: orgId, deletedAt: null },
+    select: { id: true },
+  })
+  if (accounts.length !== accountIds.length) throw new Error('One or more budget accounts were not found')
 
   const totalAmount = validated.lineItems.reduce((sum, item) => sum + item.amount, 0)
 
@@ -83,6 +90,7 @@ export async function createBudget(input: CreateBudgetInput) {
 
 export async function updateBudgetStatus(id: string, status: string) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
   const existing = await prisma.budget.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Budget not found')
 
@@ -98,6 +106,7 @@ export async function updateBudgetStatus(id: string, status: string) {
 
 export async function deleteBudget(id: string) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
   const existing = await prisma.budget.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Budget not found')
 

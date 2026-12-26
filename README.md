@@ -16,6 +16,21 @@ A modern, full-featured Enterprise Resource Planning (ERP) system built with Nex
 - Role-based access control
 - Customizable module selection per organization
 
+### Multi-Currency Accounting
+- Each organization's configured currency remains its fixed base/reporting currency.
+- Invoices, bills, payments, and general-ledger transactions can store a transaction currency and the exchange rate used for posting.
+- Ledger and account balances are stored in the organization's base currency; source-currency amounts and rates remain available on transactions.
+- Exchange rates are entered when creating foreign-currency documents or recording payments. MinaERP does not fetch rates automatically.
+- Foreign-currency settlements post realized exchange gains or losses to dedicated ledger accounts.
+
+Existing records keep their historical values. Newly added currency snapshot columns are nullable so legacy records can continue to be interpreted in the organization's base currency.
+
+### Finance approvals and reporting
+- Bills and purchase orders must be submitted for approval before they can be approved; approvers cannot approve or reject their own submissions.
+- Approved bills are posted to the General Ledger, and payments cannot be recorded against unapproved bills. Rejected bills and purchase orders can be corrected and resubmitted.
+- Financial reports use posted General Ledger entries in the organization's base currency. Profit & Loss, balance sheet (including unclosed earnings), and trial balance are available with date-aware totals.
+- Organization admins and accountants can approve finance items; organization admins and accountants with the procurement module can approve purchase orders.
+
 ### 12 Core Modules
 
 | Module | Description |
@@ -120,6 +135,8 @@ npm run db:generate
 # (Optional) Open Prisma Studio
 npm run db:studio
 ```
+
+After upgrading a checkout that includes schema changes, back up the database and run `npm run db:push` to apply the updated Prisma schema.
 
 ### 4. Run Development Server
 

@@ -14,6 +14,7 @@ interface Invoice {
   dueDate: Date
   totalAmount: number | { toNumber: () => number }
   paidAmount: number | { toNumber: () => number }
+  currencyCode?: string | null
   status: string
   customer: { companyName: string; email: string }
   _count?: { lineItems: number; payments: number }
@@ -118,7 +119,7 @@ export function InvoicesTable({ invoices, currency = 'USD' }: InvoicesTableProps
               </td>
               <td className="px-6 py-4 whitespace-nowrap text-right">
                 <span className="text-sm text-white font-mono">
-                  {formatCurrency(getAmount(invoice.totalAmount), currency)}
+                  {formatCurrency(getAmount(invoice.totalAmount), invoice.currencyCode || currency)}
                 </span>
               </td>
               <td className="px-6 py-4 whitespace-nowrap">

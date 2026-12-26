@@ -31,6 +31,8 @@ export function CreateInvoiceButton({ customers, currency = 'USD' }: CreateInvoi
   const [lineItems, setLineItems] = useState<LineItem[]>([
     { description: '', quantity: 1, unitPrice: 0, taxRate: 0 }
   ])
+  const [currencyCode, setCurrencyCode] = useState(currency.toUpperCase())
+  const [exchangeRate, setExchangeRate] = useState('1')
   const router = useRouter()
 
   function addLineItem() {
@@ -69,6 +71,8 @@ export function CreateInvoiceButton({ customers, currency = 'USD' }: CreateInvoi
         customerId: formData.get('customerId') as string,
         invoiceDate: new Date(formData.get('invoiceDate') as string),
         dueDate: new Date(formData.get('dueDate') as string),
+        currencyCode,
+        exchangeRate: Number(exchangeRate),
         lineItems: lineItems.filter(item => item.description && item.quantity > 0),
         notes: formData.get('notes') as string || null,
       })
@@ -82,8 +86,8 @@ export function CreateInvoiceButton({ customers, currency = 'USD' }: CreateInvoi
     }
   }
 
-  const today = new Date().toISOString().split('T')[0]
-  const defaultDueDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+  const [today] = useState(() => new Date().toISOString().split('T')[0])
+  const [defaultDueDate] = useState(() => new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0])
 
   return (
     <>
@@ -237,17 +241,51 @@ export function CreateInvoiceButton({ customers, currency = 'USD' }: CreateInvoi
                   <div className="w-64 space-y-2">
                     <div className="flex justify-between text-sm">
                       <span className="text-zinc-500">Subtotal</span>
-                      <span className="text-white">{formatCurrency(subtotal, currency)}</span>
+                      <span className="text-white">{formatCurrency(subtotal, currencyCode)}</span>
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-zinc-500">Tax</span>
-                      <span className="text-white">{formatCurrency(taxTotal, currency)}</span>
+                      <span className="text-white">{formatCurrency(taxTotal, currencyCode)}</span>
                     </div>
                     <div className="flex justify-between text-lg font-semibold border-t border-zinc-800 pt-2">
                       <span className="text-white">Total</span>
-                      <span className="text-white">{formatCurrency(total, currency)}</span>
+                      <span className="text-white">{formatCurrency(total, currencyCode)}</span>
                     </div>
                   </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-zinc-400 mb-1">Invoice Currency *</label>
+                  <input
+                    name="currencyCode"
+                    required
+                    minLength={3}
+                    maxLength={3}
+                    value={currencyCode}
+                    onChange={(event) => {
+                      const nextCurrency = event.target.value.toUpperCase()
+                      setCurrencyCode(nextCurrency)
+                      setExchangeRate(nextCurrency === currency.toUpperCase() ? '1' : '')
+                    }}
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 uppercase text-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-zinc-400 mb-1">
+                    Exchange Rate (1 {currencyCode || 'XXX'} to {currency.toUpperCase()}) *
+                  </label>
+                  <input
+                    name="exchangeRate"
+                    type="number"
+                    min="0.0000000001"
+                    step="any"
+                    required
+                    value={exchangeRate}
+                    onChange={(event) => setExchangeRate(event.target.value)}
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none"
+                  />
                 </div>
               </div>
 

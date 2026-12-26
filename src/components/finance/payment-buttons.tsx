@@ -6,8 +6,8 @@ import { createPayment } from '@/app/actions/payments'
 import { Plus, X } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
 
-interface Invoice { id: string; invoiceNumber: string; totalAmount: number | { toNumber: () => number }; customer: { companyName: string } }
-interface Bill { id: string; billNumber: string; totalAmount: number | { toNumber: () => number }; vendor: { companyName: string } }
+interface Invoice { id: string; invoiceNumber: string; currencyCode?: string | null; totalAmount: number | { toNumber: () => number }; customer: { companyName: string } }
+interface Bill { id: string; billNumber: string; currencyCode?: string | null; totalAmount: number | { toNumber: () => number }; vendor: { companyName: string } }
 
 const getAmount = (amt: number | { toNumber: () => number }): number => typeof amt === 'number' ? amt : amt?.toNumber?.() || 0
 
@@ -16,6 +16,8 @@ export function CreatePaymentButton({ invoices, bills, currency = 'USD' }: { inv
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
   const [paymentType, setPaymentType] = useState<'received' | 'made'>('received')
+  const [currencyCode, setCurrencyCode] = useState(currency.toUpperCase())
+  const [exchangeRate, setExchangeRate] = useState('1')
   const router = useRouter()
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -27,6 +29,8 @@ export function CreatePaymentButton({ invoices, bills, currency = 'USD' }: { inv
       await createPayment({
         paymentDate: new Date(formData.get('paymentDate') as string),
         amount: parseFloat(formData.get('amount') as string),
+        currencyCode,
+        exchangeRate: Number(exchangeRate),
         paymentMethod: formData.get('paymentMethod') as 'CASH' | 'CHECK' | 'CREDIT_CARD' | 'BANK_TRANSFER',
         referenceNumber: formData.get('referenceNumber') as string || null,
         notes: formData.get('notes') as string || null,
@@ -43,6 +47,18 @@ export function CreatePaymentButton({ invoices, bills, currency = 'USD' }: { inv
   }
 
   const today = new Date().toISOString().split('T')[0]
+
+  function setInvoiceCurrency(invoiceId: string) {
+    const nextCurrency = invoices.find(invoice => invoice.id === invoiceId)?.currencyCode || currency
+    setCurrencyCode(nextCurrency.toUpperCase())
+    setExchangeRate(nextCurrency.toUpperCase() === currency.toUpperCase() ? '1' : '')
+  }
+
+  function setBillCurrency(billId: string) {
+    const nextCurrency = bills.find(bill => bill.id === billId)?.currencyCode || currency
+    setCurrencyCode(nextCurrency.toUpperCase())
+    setExchangeRate(nextCurrency.toUpperCase() === currency.toUpperCase() ? '1' : '')
+  }
 
   return (
     <>
@@ -69,17 +85,17 @@ export function CreatePaymentButton({ invoices, bills, currency = 'USD' }: { inv
               {paymentType === 'received' ? (
                 <div>
                   <label className="block text-sm font-medium text-zinc-400 mb-1">Invoice</label>
-                  <select name="invoiceId" required className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none">
+                  <select name="invoiceId" required onChange={(event) => setInvoiceCurrency(event.target.value)} className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none">
                     <option value="">Select invoice...</option>
-                    {invoices.map(inv => <option key={inv.id} value={inv.id}>{inv.invoiceNumber} - {inv.customer.companyName} ({formatCurrency(getAmount(inv.totalAmount), currency)})</option>)}
+                    {invoices.map(inv => <option key={inv.id} value={inv.id}>{inv.invoiceNumber} - {inv.customer.companyName} ({formatCurrency(getAmount(inv.totalAmount), inv.currencyCode || currency)})</option>)}
                   </select>
                 </div>
               ) : (
                 <div>
                   <label className="block text-sm font-medium text-zinc-400 mb-1">Bill</label>
-                  <select name="billId" required className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none">
+                  <select name="billId" required onChange={(event) => setBillCurrency(event.target.value)} className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none">
                     <option value="">Select bill...</option>
-                    {bills.map(bill => <option key={bill.id} value={bill.id}>{bill.billNumber} - {bill.vendor.companyName} ({formatCurrency(getAmount(bill.totalAmount), currency)})</option>)}
+                    {bills.map(bill => <option key={bill.id} value={bill.id}>{bill.billNumber} - {bill.vendor.companyName} ({formatCurrency(getAmount(bill.totalAmount), bill.currencyCode || currency)})</option>)}
                   </select>
                 </div>
               )}
@@ -92,6 +108,28 @@ export function CreatePaymentButton({ invoices, bills, currency = 'USD' }: { inv
                 <div>
                   <label className="block text-sm font-medium text-zinc-400 mb-1">Date *</label>
                   <input name="paymentDate" type="date" required defaultValue={today} className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-zinc-400 mb-1">Payment Currency</label>
+                  <input value={currencyCode} readOnly className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 uppercase text-zinc-400" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-zinc-400 mb-1">
+                    Exchange Rate (1 {currencyCode} to {currency.toUpperCase()}) *
+                  </label>
+                  <input
+                    name="exchangeRate"
+                    type="number"
+                    min="0.0000000001"
+                    step="any"
+                    value={exchangeRate}
+                    onChange={(event) => setExchangeRate(event.target.value)}
+                    required
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none"
+                  />
                 </div>
               </div>
 

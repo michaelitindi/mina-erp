@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client'
+import { Prisma, PrismaClient } from '@prisma/client'
 import { Decimal } from '@prisma/client/runtime/library'
 
 export interface DefaultAccount {
@@ -16,20 +16,26 @@ export const DEFAULT_CHART_OF_ACCOUNTS: DefaultAccount[] = [
   { accountNumber: '2100', accountName: 'Tax Payable (eTIMS/VAT)', accountType: 'LIABILITY', description: 'Accrued sales and value-added tax liability' },
   { accountNumber: '3000', accountName: 'Retained Earnings', accountType: 'EQUITY', description: 'Accumulated business equity earnings' },
   { accountNumber: '4000', accountName: 'Sales Revenue', accountType: 'REVENUE', description: 'Income from sales of goods and services' },
+  { accountNumber: '4300', accountName: 'Realized Foreign Exchange Gain', accountType: 'REVENUE', description: 'Realized gains from settling foreign-currency receivables and payables' },
   { accountNumber: '5000', accountName: 'Cost of Goods Sold', accountType: 'EXPENSE', description: 'Direct cost of inventory sold' },
   { accountNumber: '5100', accountName: 'Operating Expenses', accountType: 'EXPENSE', description: 'General operational overhead expenses' },
+  { accountNumber: '5901', accountName: 'Realized Foreign Exchange Loss', accountType: 'EXPENSE', description: 'Realized losses from settling foreign-currency receivables and payables' },
 ]
 
 /**
  * Seeds missing default Chart of Accounts for an organization inside a transaction or client.
  */
-export async function seedDefaultAccounts(tx: any, organizationId: string, userId: string): Promise<void> {
+export async function seedDefaultAccounts(
+  tx: Prisma.TransactionClient | PrismaClient,
+  organizationId: string,
+  userId: string
+): Promise<void> {
   const existingAccounts = await tx.account.findMany({
     where: { organizationId, deletedAt: null },
     select: { accountNumber: true }
   })
 
-  const existingNumbers = new Set(existingAccounts.map((a: any) => a.accountNumber))
+  const existingNumbers = new Set(existingAccounts.map(a => a.accountNumber))
   const missingAccounts = DEFAULT_CHART_OF_ACCOUNTS.filter(a => !existingNumbers.has(a.accountNumber))
 
   if (missingAccounts.length === 0) return

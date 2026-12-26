@@ -15,6 +15,8 @@ vi.mock('@/app/actions/payments', () => ({
 describe('M-Pesa Daraja Integration Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.unstubAllEnvs()
+    vi.stubEnv('MPESA_WEBHOOK_SECRET', 'test-webhook-secret')
   })
 
   describe('initMpesaPayment', () => {
@@ -100,7 +102,7 @@ describe('M-Pesa Daraja Integration Tests', () => {
         }
       }
 
-      const request = new Request('http://localhost/api/webhooks/mpesa?orderId=order-999&type=ORDER', {
+      const request = new Request('http://localhost/api/webhooks/mpesa?orderId=order-999&type=ORDER&secret=test-webhook-secret', {
         method: 'POST',
         body: JSON.stringify(reqBody)
       })
@@ -133,7 +135,7 @@ describe('M-Pesa Daraja Integration Tests', () => {
         FirstName: "John"
       }
 
-      const request = new Request('http://localhost/api/webhooks/mpesa', {
+      const request = new Request('http://localhost/api/webhooks/mpesa?secret=test-webhook-secret', {
         method: 'POST',
         body: JSON.stringify(reqBody)
       })
@@ -153,6 +155,29 @@ describe('M-Pesa Daraja Integration Tests', () => {
           type: 'INVOICE'
         }
       })
+    })
+
+    it('should reject callbacks when the webhook secret is not configured', async () => {
+      vi.stubEnv('MPESA_WEBHOOK_SECRET', '')
+      const request = new Request('http://localhost/api/webhooks/mpesa', {
+        method: 'POST',
+        body: JSON.stringify({ TransID: 'untrusted', BillRefNumber: 'INV-1', TransAmount: '100' })
+      })
+
+      const response = await POST(request)
+      expect(response.status).toBe(503)
+      expect(reconcilePaymentWebhook).not.toHaveBeenCalled()
+    })
+
+    it('should reject callbacks with an invalid webhook secret', async () => {
+      const request = new Request('http://localhost/api/webhooks/mpesa?secret=wrong', {
+        method: 'POST',
+        body: JSON.stringify({ TransID: 'untrusted', BillRefNumber: 'INV-1', TransAmount: '100' })
+      })
+
+      const response = await POST(request)
+      expect(response.status).toBe(401)
+      expect(reconcilePaymentWebhook).not.toHaveBeenCalled()
     })
   })
 })

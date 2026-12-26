@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server'
 import { reconcilePaymentWebhook } from '@/app/actions/payments'
 
+interface MpesaCallbackItem {
+  Name: string
+  Value: string | number
+}
+
 function getMpesaWebhookSecret(): string | null {
   return process.env.MPESA_WEBHOOK_SECRET || null
 }
@@ -8,17 +13,30 @@ function getMpesaWebhookSecret(): string | null {
 export async function POST(req: Request) {
   try {
     const url = new URL(req.url)
-    const body = await req.json()
-
-    // Security: verify shared secret if configured
-    // The callback URL includes ?secret=<value> which we verify server-side
     const webhookSecret = getMpesaWebhookSecret()
-    if (webhookSecret) {
-      const providedSecret = url.searchParams.get('secret')
-      if (providedSecret !== webhookSecret) {
-        console.error('M-Pesa webhook secret verification failed')
-        return NextResponse.json({ ResultCode: 1, ResultDesc: 'Invalid secret' }, { status: 401 })
+    if (!webhookSecret) {
+      console.error('M-Pesa webhook secret is not configured')
+      return NextResponse.json({ ResultCode: 1, ResultDesc: 'Webhook authentication is not configured' }, { status: 503 })
+    }
+
+    const providedSecret = url.searchParams.get('secret')
+    if (providedSecret !== webhookSecret) {
+      console.error('M-Pesa webhook secret verification failed')
+      return NextResponse.json({ ResultCode: 1, ResultDesc: 'Invalid secret' }, { status: 401 })
+    }
+
+    const body = await req.json() as {
+      Body?: {
+        stkCallback?: {
+          CheckoutRequestID: string
+          ResultCode: number
+          ResultDesc: string
+          CallbackMetadata?: { Item?: MpesaCallbackItem[] }
+        }
       }
+      TransID?: string
+      BillRefNumber?: string
+      TransAmount?: string | number
     }
 
     // 1. Check if it is an STK Push Callback
@@ -34,8 +52,8 @@ export async function POST(req: Request) {
       }
 
       const items = stkCallback.CallbackMetadata?.Item || []
-      const amountItem = items.find((i: any) => i.Name === 'Amount')
-      const receiptItem = items.find((i: any) => i.Name === 'MpesaReceiptNumber')
+      const amountItem = items.find((item) => item.Name === 'Amount')
+      const receiptItem = items.find((item) => item.Name === 'MpesaReceiptNumber')
 
       const amount = amountItem ? Number(amountItem.Value) : 0
       const reference = receiptItem ? String(receiptItem.Value) : checkoutRequestId
@@ -43,7 +61,7 @@ export async function POST(req: Request) {
       const orderId = url.searchParams.get('orderId') || ''
       const type = url.searchParams.get('type') || 'ORDER'
 
-      const metadata: Record<string, any> = { type }
+      const metadata: Record<string, string> = { type }
       if (type === 'INVOICE') {
         metadata.invoiceId = orderId
       } else {
@@ -73,7 +91,7 @@ export async function POST(req: Request) {
       const reference = body.TransID
       const billRefNumber = body.BillRefNumber.trim()
 
-      const metadata: Record<string, any> = {
+      const metadata: Record<string, string> = {
         invoiceId: billRefNumber,
         orderId: billRefNumber,
         type: billRefNumber.includes('INV') ? 'INVOICE' : 'ORDER'
@@ -91,8 +109,11 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json({ ResultCode: 1, ResultDesc: 'Invalid request payload' }, { status: 400 })
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('M-Pesa webhook handler error:', error)
-    return NextResponse.json({ ResultCode: 1, ResultDesc: error.message || 'Internal Server Error' }, { status: 500 })
+    return NextResponse.json({
+      ResultCode: 1,
+      ResultDesc: error instanceof Error ? error.message : 'Internal Server Error',
+    }, { status: 500 })
   }
 }

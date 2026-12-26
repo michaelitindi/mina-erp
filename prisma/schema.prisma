@@ -120,7 +120,7 @@ model Account {
   accountName    String
   accountType    String   // ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE
   parentId       String?
-  balance        Decimal  @default(0) @db.Decimal(15, 2)
+  balance        Decimal  @default(0) @db.Decimal(20, 4)
   currency       String   @default("USD")
   isActive       Boolean  @default(true)
   description    String?
@@ -150,7 +150,10 @@ model Transaction {
   transactionDate DateTime
   description     String
   referenceNumber String?
-  totalAmount     Decimal  @db.Decimal(15, 2)
+  currencyCode    String?
+  exchangeRate    Decimal? @db.Decimal(20, 10)
+  currencyAmount  Decimal? @db.Decimal(20, 4)
+  totalAmount     Decimal  @db.Decimal(20, 4)
   status          String   @default("POSTED") // DRAFT, POSTED, VOID
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -172,8 +175,10 @@ model TransactionEntry {
   id            String  @id @default(cuid())
   transactionId String
   accountId     String
-  debit         Decimal @default(0) @db.Decimal(15, 2)
-  credit        Decimal @default(0) @db.Decimal(15, 2)
+  debit         Decimal @default(0) @db.Decimal(20, 4)
+  credit        Decimal @default(0) @db.Decimal(20, 4)
+  currencyDebit  Decimal? @db.Decimal(20, 4)
+  currencyCredit Decimal? @db.Decimal(20, 4)
   description   String?
 
   transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
@@ -278,11 +283,13 @@ model Invoice {
   customerId     String
   invoiceDate    DateTime
   dueDate        DateTime
-  subtotal       Decimal  @db.Decimal(15, 2)
-  taxAmount      Decimal  @default(0) @db.Decimal(15, 2)
-  discountAmount Decimal  @default(0) @db.Decimal(15, 2)
-  totalAmount    Decimal  @db.Decimal(15, 2)
-  paidAmount     Decimal  @default(0) @db.Decimal(15, 2)
+  currencyCode   String?
+  exchangeRate   Decimal? @db.Decimal(20, 10)
+  subtotal       Decimal  @db.Decimal(20, 4)
+  taxAmount      Decimal  @default(0) @db.Decimal(20, 4)
+  discountAmount Decimal  @default(0) @db.Decimal(20, 4)
+  totalAmount    Decimal  @db.Decimal(20, 4)
+  paidAmount     Decimal  @default(0) @db.Decimal(20, 4)
   status         String   @default("DRAFT") // DRAFT, SENT, PAID, OVERDUE, VOID
   notes          String?
   kraControlNumber String? // eTIMS Control Number
@@ -337,9 +344,9 @@ model InvoiceLineItem {
   invoiceId   String
   description String
   quantity    Decimal @db.Decimal(15, 4)
-  unitPrice   Decimal @db.Decimal(15, 2)
+  unitPrice   Decimal @db.Decimal(20, 4)
   taxRate     Decimal @default(0) @db.Decimal(5, 2)
-  amount      Decimal @db.Decimal(15, 2)
+  amount      Decimal @db.Decimal(20, 4)
 
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
@@ -354,11 +361,16 @@ model Bill {
   vendorId       String
   billDate       DateTime
   dueDate        DateTime
-  subtotal       Decimal  @db.Decimal(15, 2)
-  taxAmount      Decimal  @default(0) @db.Decimal(15, 2)
-  totalAmount    Decimal  @db.Decimal(15, 2)
-  paidAmount     Decimal  @default(0) @db.Decimal(15, 2)
-  status         String   @default("DRAFT") // DRAFT, APPROVED, PAID, OVERDUE, VOID
+  currencyCode   String?
+  exchangeRate   Decimal? @db.Decimal(20, 10)
+  subtotal       Decimal  @db.Decimal(20, 4)
+  taxAmount      Decimal  @default(0) @db.Decimal(20, 4)
+  totalAmount    Decimal  @db.Decimal(20, 4)
+  paidAmount     Decimal  @default(0) @db.Decimal(20, 4)
+  status         String   @default("DRAFT") // DRAFT, PENDING_APPROVAL, APPROVED, REJECTED, PAID, OVERDUE, VOID
+  approvedBy     String?
+  approvedAt     DateTime?
+  rejectionReason String?
   notes          String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -408,9 +420,9 @@ model BillLineItem {
   billId      String
   description String
   quantity    Decimal @db.Decimal(15, 4)
-  unitPrice   Decimal @db.Decimal(15, 2)
+  unitPrice   Decimal @db.Decimal(20, 4)
   taxRate     Decimal @default(0) @db.Decimal(5, 2)
-  amount      Decimal @db.Decimal(15, 2)
+  amount      Decimal @db.Decimal(20, 4)
 
   bill Bill @relation(fields: [billId], references: [id], onDelete: Cascade)
 
@@ -423,7 +435,9 @@ model Payment {
   organizationId  String
   paymentNumber   String
   paymentDate     DateTime
-  amount          Decimal  @db.Decimal(15, 2)
+  amount          Decimal  @db.Decimal(20, 4)
+  currencyCode    String?
+  exchangeRate    Decimal? @db.Decimal(20, 10)
   paymentMethod   String   // CASH, CHECK, CREDIT_CARD, BANK_TRANSFER
   referenceNumber String?
   notes           String?
@@ -1222,7 +1236,10 @@ model PurchaseOrder {
   vendorId        String
   orderDate       DateTime @default(now())
   expectedDate    DateTime?
-  status          String   @default("DRAFT") // DRAFT, SENT, CONFIRMED, PARTIAL, RECEIVED, CANCELLED
+  status          String   @default("DRAFT") // DRAFT, PENDING_APPROVAL, SENT, CONFIRMED, PARTIAL, RECEIVED, CANCELLED, REJECTED
+  approvedBy      String?
+  approvedAt      DateTime?
+  rejectionReason String?
   subtotal        Decimal  @db.Decimal(15, 2)
   taxAmount       Decimal  @default(0) @db.Decimal(15, 2)
   shippingAmount  Decimal  @default(0) @db.Decimal(15, 2)

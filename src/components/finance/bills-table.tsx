@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { deleteBill, updateBillStatus } from '@/app/actions/bills'
-import { Trash2, Eye, CheckCircle, FileCheck } from 'lucide-react'
+import { Trash2, Eye, FileCheck, Send, XCircle } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
 
 interface Bill {
@@ -13,6 +13,7 @@ interface Bill {
   dueDate: Date
   totalAmount: number | { toNumber: () => number }
   paidAmount: number | { toNumber: () => number }
+  currencyCode?: string | null
   status: string
   vendor: { companyName: string; email: string }
 }
@@ -23,7 +24,9 @@ export function BillsTable({ bills, currency = 'USD' }: { bills: Bill[], currenc
 
   const statusColors: Record<string, string> = {
     DRAFT: 'text-zinc-500 bg-zinc-500/10',
+    PENDING_APPROVAL: 'text-yellow-400 bg-yellow-400/10',
     APPROVED: 'text-blue-400 bg-blue-400/10',
+    REJECTED: 'text-red-400 bg-red-400/10',
     PAID: 'text-green-400 bg-green-400/10',
     OVERDUE: 'text-red-400 bg-red-400/10',
     VOID: 'text-zinc-600 bg-zinc-600/10',
@@ -35,9 +38,9 @@ export function BillsTable({ bills, currency = 'USD' }: { bills: Bill[], currenc
     return 0
   }
 
-  async function handleStatusChange(id: string, status: string) {
+  async function handleStatusChange(id: string, status: string, rejectionReason?: string) {
     setProcessingId(id)
-    try { await updateBillStatus(id, status); router.refresh() }
+    try { await updateBillStatus(id, status, rejectionReason); router.refresh() }
     catch (err) { alert(err instanceof Error ? err.message : 'Failed to update bill') }
     finally { setProcessingId(null) }
   }
@@ -48,6 +51,12 @@ export function BillsTable({ bills, currency = 'USD' }: { bills: Bill[], currenc
     try { await deleteBill(id); router.refresh() }
     catch (err) { alert(err instanceof Error ? err.message : 'Failed to delete bill') }
     finally { setProcessingId(null) }
+  }
+
+  async function handleReject(id: string) {
+    const reason = prompt('Why is this bill being rejected?')
+    if (!reason?.trim()) return
+    await handleStatusChange(id, 'REJECTED', reason)
   }
 
   return (
@@ -74,14 +83,19 @@ export function BillsTable({ bills, currency = 'USD' }: { bills: Bill[], currenc
               </td>
               <td className="px-6 py-4"><span className="text-sm text-zinc-400">{new Date(bill.billDate).toLocaleDateString()}</span></td>
               <td className="px-6 py-4"><span className="text-sm text-zinc-400">{new Date(bill.dueDate).toLocaleDateString()}</span></td>
-              <td className="px-6 py-4 text-right"><span className="text-sm text-white font-mono">{formatCurrency(getAmount(bill.totalAmount), currency)}</span></td>
+              <td className="px-6 py-4 text-right"><span className="text-sm text-white font-mono">{formatCurrency(getAmount(bill.totalAmount), bill.currencyCode || currency)}</span></td>
               <td className="px-6 py-4"><span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${statusColors[bill.status]}`}>{bill.status}</span></td>
               <td className="px-6 py-4 text-right">
                 <div className="flex justify-end gap-1">
                   <button className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-700 hover:text-white transition-colors" title="View"><Eye className="h-4 w-4" /></button>
-                  {bill.status === 'DRAFT' && <button onClick={() => handleStatusChange(bill.id, 'APPROVED')} disabled={processingId === bill.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-blue-600/20 hover:text-blue-400 transition-colors disabled:opacity-50" title="Approve"><FileCheck className="h-4 w-4" /></button>}
-                  {bill.status === 'APPROVED' && <button onClick={() => handleStatusChange(bill.id, 'PAID')} disabled={processingId === bill.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-green-600/20 hover:text-green-400 transition-colors disabled:opacity-50" title="Mark Paid"><CheckCircle className="h-4 w-4" /></button>}
-                  {bill.status !== 'PAID' && <button onClick={() => handleDelete(bill.id)} disabled={processingId === bill.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-red-600/20 hover:text-red-400 transition-colors disabled:opacity-50" title="Delete"><Trash2 className="h-4 w-4" /></button>}
+                  {bill.status === 'DRAFT' || bill.status === 'REJECTED' ? <button onClick={() => handleStatusChange(bill.id, 'PENDING_APPROVAL')} disabled={processingId === bill.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-blue-600/20 hover:text-blue-400 transition-colors disabled:opacity-50" title="Submit for approval"><Send className="h-4 w-4" /></button> : null}
+                  {bill.status === 'PENDING_APPROVAL' && (
+                    <>
+                      <button onClick={() => handleStatusChange(bill.id, 'APPROVED')} disabled={processingId === bill.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-green-600/20 hover:text-green-400 transition-colors disabled:opacity-50" title="Approve"><FileCheck className="h-4 w-4" /></button>
+                      <button onClick={() => handleReject(bill.id)} disabled={processingId === bill.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-red-600/20 hover:text-red-400 transition-colors disabled:opacity-50" title="Reject"><XCircle className="h-4 w-4" /></button>
+                    </>
+                  )}
+                  {['DRAFT', 'REJECTED'].includes(bill.status) && <button onClick={() => handleDelete(bill.id)} disabled={processingId === bill.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-red-600/20 hover:text-red-400 transition-colors disabled:opacity-50" title="Delete"><Trash2 className="h-4 w-4" /></button>}
                 </div>
               </td>
             </tr>

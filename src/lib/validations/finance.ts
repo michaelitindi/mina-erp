@@ -43,6 +43,8 @@ export const createInvoiceSchema = z.object({
   customerId: z.string().min(1, 'Customer is required'),
   invoiceDate: z.coerce.date(),
   dueDate: z.coerce.date(),
+  currencyCode: z.string().length(3).optional(),
+  exchangeRate: z.number().positive().finite().optional(),
   lineItems: z.array(invoiceLineItemSchema).min(1, 'At least one line item is required'),
   notes: z.string().nullable().optional(),
 })

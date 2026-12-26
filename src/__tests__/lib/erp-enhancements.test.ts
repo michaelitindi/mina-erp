@@ -80,6 +80,7 @@ describe('ERP Enhancements Unit Tests', () => {
     // Mock module check defaults
     prisma.organization.findUnique = vi.fn().mockResolvedValue({
       id: 'db-org-id',
+      currency: 'USD',
       enabledModules: ['INVENTORY', 'ASSETS', 'HR', 'FINANCE'],
     })
 
@@ -185,8 +186,22 @@ describe('ERP Enhancements Unit Tests', () => {
           totalAmount: new Decimal(100),
           entries: {
             create: [
-              { accountId: 'acc-depr-expense', debit: new Decimal(100), credit: 0, description: 'Depreciation Expense' },
-              { accountId: 'acc-accum-depr', debit: 0, credit: new Decimal(100), description: 'Accumulated Depreciation' }
+              expect.objectContaining({
+                accountId: 'acc-depr-expense',
+                debit: new Decimal(100),
+                credit: new Decimal(0),
+                currencyDebit: new Decimal(100),
+                currencyCredit: new Decimal(0),
+                description: 'Depreciation Expense'
+              }),
+              expect.objectContaining({
+                accountId: 'acc-accum-depr',
+                debit: new Decimal(0),
+                credit: new Decimal(100),
+                currencyDebit: new Decimal(0),
+                currencyCredit: new Decimal(100),
+                description: 'Accumulated Depreciation'
+              })
             ]
           }
         })
@@ -227,9 +242,30 @@ describe('ERP Enhancements Unit Tests', () => {
           totalAmount: new Decimal(3000),
           entries: {
             create: [
-              { accountId: 'acc-wages', debit: new Decimal(3000), credit: 0, description: 'Wages & Salary Expense' },
-              { accountId: 'acc-checking', debit: 0, credit: new Decimal(2400), description: 'Cash Outflow' },
-              { accountId: 'acc-tax-payable', debit: 0, credit: new Decimal(600), description: 'Payroll Tax Withheld' }
+              expect.objectContaining({
+                accountId: 'acc-wages',
+                debit: new Decimal(3000),
+                credit: new Decimal(0),
+                currencyDebit: new Decimal(3000),
+                currencyCredit: new Decimal(0),
+                description: 'Wages & Salary Expense'
+              }),
+              expect.objectContaining({
+                accountId: 'acc-checking',
+                debit: new Decimal(0),
+                credit: new Decimal(2400),
+                currencyDebit: new Decimal(0),
+                currencyCredit: new Decimal(2400),
+                description: 'Cash Outflow'
+              }),
+              expect.objectContaining({
+                accountId: 'acc-tax-payable',
+                debit: new Decimal(0),
+                credit: new Decimal(600),
+                currencyDebit: new Decimal(0),
+                currencyCredit: new Decimal(600),
+                description: 'Payroll Tax Withheld'
+              })
             ]
           }
         })

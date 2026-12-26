@@ -1,6 +1,7 @@
-import { prisma } from '@/lib/prisma'
+import type { Prisma } from '@prisma/client'
 import { Decimal } from '@prisma/client/runtime/library'
 import { seedDefaultAccounts } from './finance-seed'
+import { currencyFractionDigits, normalizeCurrencyCode, resolveExchangeRate, roundCurrencyAmount } from './currency'
 
 /**
  * Double-entry accounting utility for MinaERP
@@ -10,6 +11,8 @@ interface LedgerEntry {
   accountNumber: string
   debit?: number | Decimal
   credit?: number | Decimal
+  baseDebit?: number | Decimal
+  baseCredit?: number | Decimal
   description?: string
 }
 
@@ -19,29 +22,77 @@ interface PostToLedgerInput {
   description: string
   referenceNumber?: string
   userId: string
+  currencyCode?: string
+  exchangeRate?: number | Decimal
   entries: LedgerEntry[]
 }
 
 /**
  * Creates a balanced transaction in the General Ledger
  */
-export async function postToLedger(tx: any, input: PostToLedgerInput) {
+export async function postToLedger(tx: Prisma.TransactionClient, input: PostToLedgerInput) {
   const { organizationId, transactionDate, description, referenceNumber, userId, entries } = input
+  if (entries.length === 0) throw new Error('A ledger transaction must contain entries')
 
-  // 1. Verify balance
   let totalDebit = new Decimal(0)
   let totalCredit = new Decimal(0)
 
   for (const entry of entries) {
-    if (entry.debit) totalDebit = totalDebit.add(new Decimal(entry.debit.toString()))
-    if (entry.credit) totalCredit = totalCredit.add(new Decimal(entry.credit.toString()))
+    const debit = new Decimal(entry.debit?.toString() || 0)
+    const credit = new Decimal(entry.credit?.toString() || 0)
+    if (debit.lessThan(0) || credit.lessThan(0) || (debit.greaterThan(0) && credit.greaterThan(0))) {
+      throw new Error('Each ledger entry must contain a non-negative debit or credit, not both')
+    }
+    totalDebit = totalDebit.add(debit)
+    totalCredit = totalCredit.add(credit)
   }
 
   if (!totalDebit.equals(totalCredit)) {
     throw new Error(`Transaction is not balanced. Debits: ${totalDebit}, Credits: ${totalCredit}`)
   }
 
-  // 2. Find account IDs for the provided account numbers (auto-seed if missing)
+  const organization = await tx.organization.findUnique({
+    where: { id: organizationId },
+    select: { currency: true },
+  })
+  if (!organization) throw new Error('Organization not found')
+  const baseCurrency = normalizeCurrencyCode(organization.currency)
+  const currencyCode = normalizeCurrencyCode(input.currencyCode || baseCurrency)
+  const exchangeRate = resolveExchangeRate(currencyCode, baseCurrency, input.exchangeRate)
+  const baseDigits = currencyFractionDigits(baseCurrency)
+
+  const baseEntries = entries.map((entry) => {
+    const debit = new Decimal(entry.debit?.toString() || 0)
+    const credit = new Decimal(entry.credit?.toString() || 0)
+    const baseDebit = entry.baseDebit === undefined
+      ? roundCurrencyAmount(debit.mul(exchangeRate), baseCurrency)
+      : new Decimal(entry.baseDebit.toString())
+    const baseCredit = entry.baseCredit === undefined
+      ? roundCurrencyAmount(credit.mul(exchangeRate), baseCurrency)
+      : new Decimal(entry.baseCredit.toString())
+
+    if (
+      !baseDebit.isFinite()
+      || !baseCredit.isFinite()
+      || baseDebit.lessThan(0)
+      || baseCredit.lessThan(0)
+      || (baseDebit.greaterThan(0) && baseCredit.greaterThan(0))
+    ) {
+      throw new Error('Base-currency entry amounts must be valid non-negative debit or credit values')
+    }
+
+    return { entry, debit, credit, baseDebit, baseCredit }
+  })
+
+  const baseTotalDebit = baseEntries.reduce((total, entry) => total.add(entry.baseDebit), new Decimal(0))
+  const baseTotalCredit = baseEntries.reduce((total, entry) => total.add(entry.baseCredit), new Decimal(0))
+  if (!baseTotalDebit.equals(baseTotalCredit)) {
+    throw new Error(
+      `Base-currency transaction is not balanced. Debits: ${baseTotalDebit}, Credits: ${baseTotalCredit}`
+    )
+  }
+
+  // Find account IDs for the provided account numbers (auto-seed if missing)
   const accountNumbers = entries.map(e => e.accountNumber)
   let accounts = await tx.account.findMany({
     where: {
@@ -65,41 +116,44 @@ export async function postToLedger(tx: any, input: PostToLedgerInput) {
     })
     
     if (accounts.length !== new Set(accountNumbers).size) {
-      const foundNumbers = accounts.map((a: any) => a.accountNumber)
+      const foundNumbers = accounts.map(a => a.accountNumber)
       const missing = accountNumbers.filter(n => !foundNumbers.includes(n))
       throw new Error(`Missing custom accounts in Chart of Accounts: ${missing.join(', ')}. Please create them first.`)
     }
   }
 
-  const accountMap = accounts.reduce((acc: any, curr: any) => {
+  const accountMap = accounts.reduce((acc: Record<string, string>, curr: { accountNumber: string; id: string }) => {
     acc[curr.accountNumber] = curr.id
     return acc
   }, {})
 
-  // 3. Create the Transaction and Entries
   const transaction = await tx.transaction.create({
     data: {
       organizationId,
       transactionDate,
       description,
       referenceNumber,
-      totalAmount: totalDebit,
+      currencyCode,
+      exchangeRate,
+      currencyAmount: totalDebit,
+      totalAmount: baseTotalDebit.toDecimalPlaces(baseDigits, Decimal.ROUND_HALF_UP),
       status: 'POSTED',
       createdBy: userId,
       entries: {
-        create: entries.map(entry => ({
+        create: baseEntries.map(({ entry, debit, credit, baseDebit, baseCredit }) => ({
           accountId: accountMap[entry.accountNumber],
-          debit: entry.debit ? new Decimal(entry.debit.toString()) : 0,
-          credit: entry.credit ? new Decimal(entry.credit.toString()) : 0,
+          debit: baseDebit,
+          credit: baseCredit,
+          currencyDebit: debit,
+          currencyCredit: credit,
           description: entry.description || description,
         }))
       }
     }
   })
 
-  // 4. Update account balances
-  for (const entry of entries) {
-    const amount = new Decimal(entry.debit?.toString() || 0).sub(new Decimal(entry.credit?.toString() || 0))
+  for (const { entry, baseDebit, baseCredit } of baseEntries) {
+    const amount = baseDebit.sub(baseCredit)
     await tx.account.update({
       where: { 
         organizationId_accountNumber: {

@@ -1,10 +1,10 @@
 'use server'
 
-import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
 import { createAccountSchema, updateAccountSchema, type CreateAccountInput, type UpdateAccountInput } from '@/lib/validations/finance'
+import { requirePermission } from '@/lib/auth'
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
 
@@ -55,8 +55,16 @@ export async function getAccount(id: string) {
 
 export async function createAccount(input: CreateAccountInput) {
   const { userId, orgId } = await getOrganization()
-  
+  await requirePermission('finance:write')
   const validated = createAccountSchema.parse(input)
+
+  if (validated.parentId) {
+    const parent = await prisma.account.findFirst({
+      where: { id: validated.parentId, organizationId: orgId, deletedAt: null },
+      select: { id: true },
+    })
+    if (!parent) throw new Error('Parent account not found')
+  }
 
   // Check if account number already exists
   const existing = await prisma.account.findFirst({
@@ -94,7 +102,7 @@ export async function createAccount(input: CreateAccountInput) {
 
 export async function updateAccount(input: UpdateAccountInput) {
   const { userId, orgId } = await getOrganization()
-  
+  await requirePermission('finance:write')
   const validated = updateAccountSchema.parse(input)
   const { id, ...data } = validated
 
@@ -104,6 +112,14 @@ export async function updateAccount(input: UpdateAccountInput) {
 
   if (!existing) {
     throw new Error('Account not found')
+  }
+
+  if (data.parentId) {
+    const parent = await prisma.account.findFirst({
+      where: { id: data.parentId, organizationId: orgId, deletedAt: null },
+      select: { id: true },
+    })
+    if (!parent) throw new Error('Parent account not found')
   }
 
   // Check if new account number conflicts with existing
@@ -145,6 +161,7 @@ export async function updateAccount(input: UpdateAccountInput) {
 
 export async function deleteAccount(id: string) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
 
   const existing = await prisma.account.findFirst({
     where: { id, organizationId: orgId, deletedAt: null }
@@ -188,6 +205,7 @@ export async function deleteAccount(id: string) {
 // Generate default Chart of Accounts for new organizations
 export async function seedDefaultAccounts() {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
 
   const existingAccounts = await prisma.account.count({
     where: { organizationId: orgId, deletedAt: null }
@@ -223,6 +241,7 @@ export async function seedDefaultAccounts() {
     { accountNumber: '4000', accountName: 'Sales Revenue', accountType: 'REVENUE' },
     { accountNumber: '4100', accountName: 'Service Revenue', accountType: 'REVENUE' },
     { accountNumber: '4200', accountName: 'Interest Income', accountType: 'REVENUE' },
+    { accountNumber: '4300', accountName: 'Realized Foreign Exchange Gain', accountType: 'REVENUE' },
     { accountNumber: '4900', accountName: 'Other Income', accountType: 'REVENUE' },
     
     // Expenses (5000-5999)
@@ -235,6 +254,7 @@ export async function seedDefaultAccounts() {
     { accountNumber: '5600', accountName: 'Insurance Expense', accountType: 'EXPENSE' },
     { accountNumber: '5700', accountName: 'Marketing Expense', accountType: 'EXPENSE' },
     { accountNumber: '5900', accountName: 'Other Expenses', accountType: 'EXPENSE' },
+    { accountNumber: '5901', accountName: 'Realized Foreign Exchange Loss', accountType: 'EXPENSE' },
   ]
 
   await prisma.account.createMany({

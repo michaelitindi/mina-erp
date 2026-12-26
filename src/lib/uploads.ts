@@ -8,6 +8,13 @@ import { randomUUID } from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
 import sharp from 'sharp'
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3'
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 // Upload provider type
 type UploadProvider = 'local' | 's3' | 'r2'
@@ -15,6 +22,82 @@ type UploadProvider = 'local' | 's3' | 'r2'
 const UPLOAD_PROVIDER = (process.env.UPLOAD_PROVIDER || 'local') as UploadProvider
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './uploads'
 const MAX_FILE_SIZE = parseInt(process.env.MAX_FILE_SIZE || '10485760', 10) // 10MB default
+
+function getS3Client(provider: 's3' | 'r2'): S3Client {
+  if (provider === 'r2') {
+    const accountId = process.env.R2_ACCOUNT_ID
+    const accessKeyId = process.env.R2_ACCESS_KEY_ID
+    const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY
+
+    if (!accountId || !accessKeyId || !secretAccessKey) {
+      throw new Error('R2 storage is not configured')
+    }
+
+    return new S3Client({
+      region: 'auto',
+      endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+      credentials: { accessKeyId, secretAccessKey },
+    })
+  }
+
+  const accessKeyId = process.env.S3_ACCESS_KEY_ID
+  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY
+
+  if (!accessKeyId || !secretAccessKey) {
+    throw new Error('S3 storage is not configured')
+  }
+
+  return new S3Client({
+    region: process.env.S3_REGION || 'us-east-1',
+    endpoint: process.env.S3_ENDPOINT || undefined,
+    forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true',
+    credentials: { accessKeyId, secretAccessKey },
+  })
+}
+
+function getStorageBucket(provider: 's3' | 'r2'): string {
+  const bucket = provider === 'r2'
+    ? process.env.R2_BUCKET
+    : process.env.S3_BUCKET
+
+  if (!bucket) {
+    throw new Error(`${provider.toUpperCase()} storage bucket is not configured`)
+  }
+  return bucket
+}
+
+async function optimizeUpload(file: File): Promise<{
+  buffer: Buffer
+  mimeType: string
+  size: number
+  filename: string
+}> {
+  let buffer = Buffer.from(await file.arrayBuffer())
+  let finalMimeType = file.type
+  let finalSize = file.size
+  let filename = generateFilename(file.name)
+
+  if (file.type.startsWith('image/')) {
+    filename = filename.replace(path.extname(filename), '.webp')
+    try {
+      const pipeline = sharp(buffer)
+      const metadata = await pipeline.metadata()
+
+      if (metadata.width && metadata.width > 1200) {
+        pipeline.resize(1200, null, { withoutEnlargement: true })
+      }
+
+      const optimizedBuffer = await pipeline.webp({ quality: 80 }).toBuffer()
+      buffer = optimizedBuffer
+      finalMimeType = 'image/webp'
+      finalSize = optimizedBuffer.length
+    } catch (sharpErr) {
+      console.error('Sharp optimization failed, using raw buffer:', sharpErr)
+    }
+  }
+
+  return { buffer, mimeType: finalMimeType, size: finalSize, filename }
+}
 
 // Allowed file types by category
 export const allowedFileTypes = {
@@ -40,6 +123,12 @@ export interface UploadOptions {
   allowedTypes?: string[]
   maxSize?: number
   folder?: string
+}
+
+export function isValidUploadFolder(folder: string): boolean {
+  return folder.split('/').every(segment =>
+    /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(segment)
+  )
 }
 
 /**
@@ -86,50 +175,21 @@ async function uploadLocal(
     fs.mkdirSync(uploadPath, { recursive: true })
   }
 
-  const isImage = file.type.startsWith('image/')
-  let filename = generateFilename(file.name)
-  if (isImage) {
-    const ext = path.extname(filename)
-    filename = filename.replace(ext, '.webp')
-  }
+  const optimized = await optimizeUpload(file)
+  const filename = optimized.filename
 
   const filepath = path.join(uploadPath, filename)
   
   try {
-    let buffer = Buffer.from(await file.arrayBuffer())
-    let finalMimeType = file.type
-    let finalSize = file.size
-
-    if (isImage) {
-      try {
-        const pipeline = sharp(buffer)
-        const metadata = await pipeline.metadata()
-        
-        if (metadata.width && metadata.width > 1200) {
-          pipeline.resize(1200, null, { withoutEnlargement: true })
-        }
-        
-        const optimizedBuffer = await pipeline
-          .webp({ quality: 80 })
-          .toBuffer()
-          
-        buffer = optimizedBuffer
-        finalMimeType = 'image/webp'
-        finalSize = optimizedBuffer.length
-      } catch (sharpErr) {
-        console.error('Sharp optimization failed, using raw buffer:', sharpErr)
-      }
-    }
-
-    fs.writeFileSync(filepath, buffer)
+    fs.writeFileSync(filepath, optimized.buffer)
     
     return {
       success: true,
       url: `/uploads/${folder}/${filename}`,
       key: `${folder}/${filename}`,
       filename,
-      size: finalSize,
-      mimeType: finalMimeType,
+      size: optimized.size,
+      mimeType: optimized.mimeType,
     }
   } catch (error) {
     return {
@@ -140,20 +200,62 @@ async function uploadLocal(
 }
 
 /**
- * Upload to S3/R2 (placeholder - implement with your provider)
+ * Upload to S3 or Cloudflare R2 using the S3 API
  */
 async function uploadToCloud(
   file: File,
   folder: string = 'general',
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _provider: 's3' | 'r2'
+  provider: 's3' | 'r2'
 ): Promise<UploadResult> {
-  // TODO: Implement S3/R2 upload
-  // const s3 = new S3Client({ ... })
-  // await s3.send(new PutObjectCommand({ ... }))
-  
-  console.warn('Cloud upload not implemented, falling back to local')
-  return uploadLocal(file, folder)
+  try {
+    const optimized = await optimizeUpload(file)
+    const key = `${folder}/${optimized.filename}`
+    const bucket = getStorageBucket(provider)
+    const client = getS3Client(provider)
+
+    await client.send(new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: optimized.buffer,
+      ContentType: optimized.mimeType,
+      ContentLength: optimized.size,
+      CacheControl: 'public,max-age=31536000,immutable',
+    }))
+
+    const publicBaseUrl = provider === 'r2'
+      ? process.env.R2_PUBLIC_URL
+      : process.env.S3_PUBLIC_URL
+    const url = publicBaseUrl
+      ? `${publicBaseUrl.replace(/\/$/, '')}/${key}`
+      : await getSignedObjectUrl(client, bucket, key)
+
+    return {
+      success: true,
+      url,
+      key,
+      filename: optimized.filename,
+      size: optimized.size,
+      mimeType: optimized.mimeType,
+    }
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to upload file',
+    }
+  }
+}
+
+async function getSignedObjectUrl(
+  client: S3Client,
+  bucket: string,
+  key: string,
+  expiresIn: number = 900
+): Promise<string> {
+  return getSignedUrl(
+    client,
+    new GetObjectCommand({ Bucket: bucket, Key: key }),
+    { expiresIn }
+  )
 }
 
 /**
@@ -170,6 +272,9 @@ export async function uploadFile(
   }
 
   const folder = options.folder || 'general'
+  if (!isValidUploadFolder(folder)) {
+    return { success: false, error: 'Invalid upload folder' }
+  }
 
   // Upload based on provider
   switch (UPLOAD_PROVIDER) {
@@ -197,8 +302,16 @@ export async function uploadFiles(
  * Delete a file by key
  */
 export async function deleteFile(key: string): Promise<boolean> {
+  if (!isValidUploadFolder(key)) {
+    return false
+  }
+
   if (UPLOAD_PROVIDER === 'local') {
     const filepath = path.join(UPLOAD_DIR, key)
+    const resolvedUploadDir = path.resolve(UPLOAD_DIR)
+    if (!path.resolve(filepath).startsWith(`${resolvedUploadDir}${path.sep}`)) {
+      return false
+    }
     try {
       if (fs.existsSync(filepath)) {
         fs.unlinkSync(filepath)
@@ -207,18 +320,41 @@ export async function deleteFile(key: string): Promise<boolean> {
     } catch (error) {
       console.error('Failed to delete file:', error)
     }
+  } else if (UPLOAD_PROVIDER === 's3' || UPLOAD_PROVIDER === 'r2') {
+    try {
+      const bucket = getStorageBucket(UPLOAD_PROVIDER)
+      const client = getS3Client(UPLOAD_PROVIDER)
+      await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }))
+      return true
+    } catch (error) {
+      console.error('Failed to delete cloud file:', error)
+    }
   }
-  // TODO: Implement cloud deletion
   return false
 }
 
 /**
  * Get file URL
  */
-export function getFileUrl(key: string): string {
+export async function getFileUrl(key: string): Promise<string> {
+  if (!isValidUploadFolder(key)) {
+    throw new Error('Invalid file key')
+  }
+
   if (UPLOAD_PROVIDER === 'local') {
     return `/uploads/${key}`
   }
-  // For cloud, would return signed URL or public URL
+  if (UPLOAD_PROVIDER === 's3' || UPLOAD_PROVIDER === 'r2') {
+    const publicBaseUrl = UPLOAD_PROVIDER === 'r2'
+      ? process.env.R2_PUBLIC_URL
+      : process.env.S3_PUBLIC_URL
+    if (publicBaseUrl) {
+      return `${publicBaseUrl.replace(/\/$/, '')}/${key}`
+    }
+
+    const bucket = getStorageBucket(UPLOAD_PROVIDER)
+    const client = getS3Client(UPLOAD_PROVIDER)
+    return getSignedObjectUrl(client, bucket, key)
+  }
   return `/uploads/${key}`
 }

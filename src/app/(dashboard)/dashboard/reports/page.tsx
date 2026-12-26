@@ -8,12 +8,9 @@ import {
   BarChart3,
   FileText,
   Download,
-  Calendar,
-  ArrowLeft,
-  ArrowRight,
-  AlertCircle
 } from 'lucide-react'
-import { getProfitAndLoss, getBalanceSheet } from '@/app/actions/reports'
+import { getProfitAndLoss, getBalanceSheet, getTrialBalance } from '@/app/actions/reports'
+import { checkPermission } from '@/lib/auth'
 import Link from 'next/link'
 import { prisma } from '@/lib/prisma'
 import { formatCurrency } from '@/lib/utils'
@@ -23,6 +20,14 @@ export const dynamic = 'force-dynamic'
 export default async function ReportsPage() {
   const { orgId } = await auth()
   if (!orgId) redirect('/')
+  if (!(await checkPermission('reports:read'))) {
+    return (
+      <div className="p-6 text-center">
+        <h1 className="text-xl font-semibold text-white">Reports access required</h1>
+        <p className="mt-2 text-zinc-500">Ask your organization administrator for reports access.</p>
+      </div>
+    )
+  }
 
   const org = orgId ? await prisma.organization.findUnique({
     where: { clerkOrgId: orgId },
@@ -34,13 +39,14 @@ export default async function ReportsPage() {
   const now = new Date()
   const startOfYear = new Date(now.getFullYear(), 0, 1)
   
-  const [pnl, balanceSheet] = await Promise.all([
+  const [pnl, balanceSheet, trialBalance] = await Promise.all([
     getProfitAndLoss(startOfYear, now),
-    getBalanceSheet(now)
+    getBalanceSheet(now),
+    getTrialBalance(now)
   ])
 
   // Handle case where organization is not yet set up or ledger is empty
-  if (!pnl || !balanceSheet) {
+  if (!pnl || !balanceSheet || !trialBalance) {
     return (
       <div className="p-4 md:p-6 flex min-h-[400px] flex-col items-center justify-center space-y-4 text-center">
         <div className="p-4 rounded-full bg-blue-500/10 text-blue-400">
@@ -143,6 +149,51 @@ export default async function ReportsPage() {
                   <span className="font-mono">{formatCurrency(pnl.totalRevenue, currency)}</span>
                 </div>
               </div>
+
+              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/30 overflow-hidden shadow-xl">
+                <div className="border-b border-zinc-800 bg-zinc-900/50 p-6 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-lg bg-cyan-500/10"><FileText className="h-5 w-5 text-cyan-400" /></div>
+                    <h2 className="text-lg font-bold text-white uppercase tracking-tight">Trial Balance</h2>
+                  </div>
+                  <span className="text-xs font-black bg-zinc-800 text-zinc-400 px-2 py-1 rounded">
+                    As of {now.toLocaleDateString()}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b border-zinc-800 text-left text-xs uppercase text-zinc-500">
+                        <th className="px-6 py-3">Account</th>
+                        <th className="px-6 py-3 text-right">Debit</th>
+                        <th className="px-6 py-3 text-right">Credit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/70">
+                      {trialBalance.lines.map(line => (
+                        <tr key={line.accountNumber}>
+                          <td className="px-6 py-3 text-sm text-zinc-300">
+                            <span className="mr-3 font-mono text-zinc-500">{line.accountNumber}</span>{line.accountName}
+                          </td>
+                          <td className="px-6 py-3 text-right font-mono text-sm text-white">
+                            {line.debit ? formatCurrency(line.debit, currency) : '—'}
+                          </td>
+                          <td className="px-6 py-3 text-right font-mono text-sm text-white">
+                            {line.credit ? formatCurrency(line.credit, currency) : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t border-zinc-700 bg-zinc-900/50">
+                      <tr className="font-bold text-white">
+                        <td className="px-6 py-4">Totals</td>
+                        <td className="px-6 py-4 text-right font-mono">{formatCurrency(trialBalance.totalDebit, currency)}</td>
+                        <td className="px-6 py-4 text-right font-mono">{formatCurrency(trialBalance.totalCredit, currency)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </section>
             </div>
 
             {/* Expenses Section */}

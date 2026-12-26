@@ -328,10 +328,14 @@ export async function verifyAndCompletePayment(orderId: string, paymentReference
     const { verifyPaystackPayment } = await import('@/lib/payment')
     const result = await verifyPaystackPayment(order.paymentReference, store.paystackSecretKey)
     paymentVerified = result.success
-  } else if (store.paymentProvider === 'FLUTTERWAVE' && store.flutterwaveSecretKey && paymentReference) {
+  } else if (store.paymentProvider === 'FLUTTERWAVE' && store.flutterwaveSecretKey && order.paymentReference && paymentReference) {
     const { verifyFlutterwavePayment } = await import('@/lib/payment')
     const result = await verifyFlutterwavePayment(paymentReference, store.flutterwaveSecretKey)
     paymentVerified = result.success
+      && result.txRef === order.paymentReference
+      && result.amount !== undefined
+      && new Decimal(result.amount).equals(order.totalAmount)
+      && result.currency?.toUpperCase() === store.currency.toUpperCase()
   } else if (store.paymentProvider === 'STRIPE' && store.stripeSecretKey && order.paymentReference) {
     const { verifyStripeSession } = await import('@/lib/payment')
     const result = await verifyStripeSession(order.paymentReference, store.stripeSecretKey)

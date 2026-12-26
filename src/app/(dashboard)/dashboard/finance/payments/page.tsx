@@ -27,15 +27,15 @@ export default async function PaymentsPage() {
   const invoices = invoicesResult.items
 
   // Filter unpaid invoices and bills for the create payment modal
-  const unpaidInvoices = invoices.filter((i: any) => i.status !== 'PAID' && i.status !== 'VOID')
-  const unpaidBills = bills.filter((b: any) => b.status !== 'PAID' && b.status !== 'VOID')
+  const unpaidInvoices = invoices.filter(invoice => invoice.status !== 'PAID' && invoice.status !== 'VOID')
+  const unpaidBills = bills.filter(bill => bill.status !== 'PAID' && bill.status !== 'VOID')
 
   const stats = {
     total: payments.length,
-    received: payments.filter((p: any) => p.invoice).length,
-    made: payments.filter((p: any) => p.bill).length,
-    totalReceived: payments.filter((p: any) => p.invoice).reduce((sum: number, p: any) => sum + Number(p.amount), 0),
-    totalPaid: payments.filter((p: any) => p.bill).reduce((sum: number, p: any) => sum + Number(p.amount), 0),
+    received: payments.filter(payment => payment.invoice).length,
+    made: payments.filter(payment => payment.bill).length,
+    totalReceived: payments.filter(payment => payment.invoice).reduce((sum, payment) => sum + Number(payment.amount) * Number(payment.exchangeRate || 1), 0),
+    totalPaid: payments.filter(payment => payment.bill).reduce((sum, payment) => sum + Number(payment.amount) * Number(payment.exchangeRate || 1), 0),
   }
 
   return (

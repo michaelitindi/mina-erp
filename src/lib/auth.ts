@@ -1,17 +1,27 @@
-import { auth, currentUser } from '@clerk/nextjs/server'
+import { auth } from '@clerk/nextjs/server'
 import { prisma } from './prisma'
 
 export type Permission = 
   | 'read:all' | 'write:all' | 'delete:all'
   | 'finance:read' | 'finance:write'
+  | 'finance:approve'
   | 'hr:read' | 'hr:write'
   | 'inventory:read' | 'inventory:write'
   | 'sales:read' | 'sales:write'
+  | 'procurement:write' | 'procurement:approve'
   | 'reports:read'
 
 const rolePermissions: Record<string, Permission[]> = {
   'org:admin': ['read:all', 'write:all', 'delete:all'],
-  'org:accountant': ['finance:read', 'finance:write', 'reports:read'],
+  'org:accountant': [
+    'finance:read',
+    'finance:write',
+    'finance:approve',
+    'procurement:write',
+    'procurement:approve',
+    'reports:read',
+  ],
+  'org:procurement_manager': ['procurement:write', 'procurement:approve'],
   'org:hr_manager': ['hr:read', 'hr:write', 'reports:read'],
   'org:sales_manager': ['sales:read', 'sales:write', 'inventory:read', 'reports:read'],
   'org:employee': [],
@@ -30,6 +40,12 @@ export async function checkPermission(permission: Permission): Promise<boolean> 
   }
   
   return permissions.includes(permission)
+}
+
+export async function requirePermission(permission: Permission): Promise<void> {
+  if (!(await checkPermission(permission))) {
+    throw new Error(`Forbidden: missing permission ${permission}`)
+  }
 }
 
 export async function requireAuth() {

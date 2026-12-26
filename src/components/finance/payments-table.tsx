@@ -11,6 +11,7 @@ interface Payment {
   paymentNumber: string
   paymentDate: Date
   amount: number | { toNumber: () => number }
+  currencyCode?: string | null
   paymentMethod: string
   referenceNumber: string | null
   invoice?: { invoiceNumber: string; customer: { companyName: string } } | null
@@ -72,7 +73,7 @@ export function PaymentsTable({ payments, currency = 'USD' }: { payments: Paymen
                 </td>
                 <td className="px-6 py-4"><span className="text-sm text-zinc-400">{new Date(payment.paymentDate).toLocaleDateString()}</span></td>
                 <td className="px-6 py-4"><span className="text-sm text-zinc-400">{payment.paymentMethod.replace('_', ' ')}</span></td>
-                <td className="px-6 py-4 text-right"><span className={`text-sm font-mono ${isReceived ? 'text-green-400' : 'text-red-400'}`}>{isReceived ? '+' : '-'}{formatCurrency(getAmount(payment.amount), currency)}</span></td>
+                <td className="px-6 py-4 text-right"><span className={`text-sm font-mono ${isReceived ? 'text-green-400' : 'text-red-400'}`}>{isReceived ? '+' : '-'}{formatCurrency(getAmount(payment.amount), payment.currencyCode || currency)}</span></td>
                 <td className="px-6 py-4 text-right">
                   <button onClick={() => handleDelete(payment.id)} disabled={deletingId === payment.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-red-600/20 hover:text-red-400 transition-colors disabled:opacity-50" title="Delete"><Trash2 className="h-4 w-4" /></button>
                 </td>

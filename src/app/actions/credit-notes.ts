@@ -1,12 +1,13 @@
 'use server'
 
-import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
 import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
 import { postToLedger } from '@/lib/finance'
+import { normalizeCurrencyCode, resolveExchangeRate } from '@/lib/currency'
+import { requirePermission } from '@/lib/auth'
 
 const createCreditNoteSchema = z.object({
   invoiceId: z.string().min(1),
@@ -38,11 +39,12 @@ async function generateCNNumber(orgId: string): Promise<string> {
 
 export async function createCreditNote(input: CreateCreditNoteInput) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('finance:write')
   const validated = createCreditNoteSchema.parse(input)
   
-  const invoice = await prisma.invoice.findUnique({
-    where: { id: validated.invoiceId },
-    include: { customer: true }
+  const invoice = await prisma.invoice.findFirst({
+    where: { id: validated.invoiceId, organizationId: orgId, deletedAt: null },
+    include: { customer: true, organization: { select: { currency: true } } }
   })
 
   if (!invoice) throw new Error('Invoice not found')
@@ -51,6 +53,9 @@ export async function createCreditNote(input: CreateCreditNoteInput) {
   }
 
   const cnNumber = await generateCNNumber(orgId)
+  const baseCurrency = normalizeCurrencyCode(invoice.organization.currency)
+  const currencyCode = normalizeCurrencyCode(invoice.currencyCode || baseCurrency)
+  const exchangeRate = resolveExchangeRate(currencyCode, baseCurrency, invoice.exchangeRate || undefined)
 
   const creditNote = await prisma.$transaction(async (tx) => {
     // 1. Create Credit Note record
@@ -74,6 +79,8 @@ export async function createCreditNote(input: CreateCreditNoteInput) {
       description: `Credit Note ${cnNumber} for Invoice ${invoice.invoiceNumber}`,
       referenceNumber: cnNumber,
       userId,
+      currencyCode,
+      exchangeRate,
       entries: [
         { accountNumber: '4000', debit: validated.amount, description: 'Sales Returns/Reversal' },
         { accountNumber: '1100', credit: validated.amount, description: 'Accounts Receivable (Reduction)' }

@@ -42,6 +42,9 @@ describe('Payments Reconciliation plumbing tests', () => {
       totalAmount: 100,
       paidAmount: 0,
       status: 'SENT',
+      currencyCode: 'USD',
+      exchangeRate: 1,
+      organization: { currency: 'USD' },
       createdBy: 'user-123',
       customer: { companyName: 'Acme Corp' }
     }
@@ -66,13 +69,17 @@ describe('Payments Reconciliation plumbing tests', () => {
       })
     })
 
-    expect(postToLedger).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({
-      organizationId: 'org-123',
-      entries: [
-        { accountNumber: '1010', debit: 100, description: 'Stripe checking receipt' },
-        { accountNumber: '1100', credit: 100, description: 'Accounts Receivable' }
-      ]
-    }))
+    const ledgerArgs = vi.mocked(postToLedger).mock.calls[0][1]
+    expect(ledgerArgs.organizationId).toBe('org-123')
+    expect(ledgerArgs.entries.map(entry => ({
+      accountNumber: entry.accountNumber,
+      debit: entry.debit?.toString(),
+      credit: entry.credit?.toString(),
+      description: entry.description
+    }))).toEqual([
+      { accountNumber: '1010', debit: '100', credit: undefined, description: 'Stripe checking receipt' },
+      { accountNumber: '1100', debit: undefined, credit: '100', description: 'Accounts Receivable' }
+    ])
   })
 
   it('should auto-reconcile e-commerce storefront orders and post to general ledger', async () => {

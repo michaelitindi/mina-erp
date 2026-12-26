@@ -22,12 +22,12 @@ export default async function BillsPage() {
 
   const stats = {
     total: bills.length,
-    draft: bills.filter((b: any) => b.status === 'DRAFT').length,
-    approved: bills.filter((b: any) => b.status === 'APPROVED').length,
-    paid: bills.filter((b: any) => b.status === 'PAID').length,
-    totalAmount: bills.reduce((sum: number, b: any) => sum + Number(b.totalAmount), 0),
-    paidAmount: bills.filter((b: any) => b.status === 'PAID').reduce((sum: number, b: any) => sum + Number(b.totalAmount), 0),
-    pendingAmount: bills.filter((b: any) => ['DRAFT', 'APPROVED', 'OVERDUE'].includes(b.status)).reduce((sum: number, b: any) => sum + Number(b.totalAmount), 0),
+    draft: bills.filter(bill => bill.status === 'DRAFT').length,
+    approved: bills.filter(bill => bill.status === 'APPROVED').length,
+    paid: bills.filter(bill => bill.status === 'PAID').length,
+    totalAmount: bills.reduce((sum, bill) => sum + Number(bill.totalAmount) * Number(bill.exchangeRate || 1), 0),
+    paidAmount: bills.filter(bill => bill.status === 'PAID').reduce((sum, bill) => sum + Number(bill.totalAmount) * Number(bill.exchangeRate || 1), 0),
+    pendingAmount: bills.filter(bill => ['DRAFT', 'APPROVED', 'OVERDUE'].includes(bill.status)).reduce((sum, bill) => sum + Number(bill.totalAmount) * Number(bill.exchangeRate || 1), 0),
   }
 
   return (

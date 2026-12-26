@@ -1,12 +1,12 @@
 'use server'
 
-import { auth } from '@clerk/nextjs/server'
 import { revalidatePath } from 'next/cache'
 import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
 import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
 import { serializeDecimal } from '@/lib/utils'
+import { requirePermission } from '@/lib/auth'
 
 const lineItemSchema = z.object({
   description: z.string().min(1),
@@ -59,7 +59,13 @@ export async function getPurchaseOrders() {
 
 export async function createPurchaseOrder(input: CreatePOInput) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('procurement:write')
   const validated = createPOSchema.parse(input)
+  const vendor = await prisma.vendor.findFirst({
+    where: { id: validated.vendorId, organizationId: orgId, deletedAt: null },
+    select: { id: true }
+  })
+  if (!vendor) throw new Error('Vendor not found')
   const poNumber = await generatePONumber(orgId)
 
   let subtotal = 0
@@ -104,25 +110,63 @@ export async function createPurchaseOrder(input: CreatePOInput) {
   return serializeDecimal(po)
 }
 
-export async function updatePOStatus(id: string, status: string) {
+export async function updatePOStatus(id: string, status: string, rejectionReason?: string) {
   const { userId, orgId } = await getOrganization()
+  const isApprovalAction = status === 'SENT' || status === 'REJECTED'
+  await requirePermission(isApprovalAction ? 'procurement:approve' : 'procurement:write')
   const existing = await prisma.purchaseOrder.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Purchase order not found')
 
-  const po = await prisma.purchaseOrder.update({
-    where: { id },
-    data: { status, updatedBy: userId }
-  })
+  const allowedTransitions: Record<string, string[]> = {
+    DRAFT: ['PENDING_APPROVAL'],
+    REJECTED: ['PENDING_APPROVAL'],
+    PENDING_APPROVAL: ['SENT', 'REJECTED'],
+    SENT: ['CONFIRMED', 'PARTIAL', 'RECEIVED', 'CANCELLED'],
+    CONFIRMED: ['PARTIAL', 'RECEIVED', 'CANCELLED'],
+    PARTIAL: ['RECEIVED', 'CANCELLED'],
+  }
+  if (!allowedTransitions[existing.status]?.includes(status)) {
+    throw new Error(`Cannot change purchase order from ${existing.status} to ${status}`)
+  }
+  if (status === 'REJECTED' && !rejectionReason?.trim()) {
+    throw new Error('A reason is required when rejecting a purchase order')
+  }
+  if (isApprovalAction && existing.createdBy === userId) {
+    throw new Error('You cannot approve or reject a purchase order you submitted')
+  }
 
-  await logAudit({ organizationId: orgId, userId, action: 'UPDATE', entityType: 'PurchaseOrder', entityId: po.id, oldValues: { status: existing.status }, newValues: { status: po.status } })
+  const result = await prisma.purchaseOrder.updateMany({
+    where: {
+      id,
+      organizationId: orgId,
+      deletedAt: null,
+      status: existing.status,
+    },
+    data: {
+      status,
+      approvedBy: status === 'SENT' ? userId : status === 'PENDING_APPROVAL' ? null : undefined,
+      approvedAt: status === 'SENT' ? new Date() : status === 'PENDING_APPROVAL' ? null : undefined,
+      rejectionReason: status === 'REJECTED' ? rejectionReason!.trim() : status === 'PENDING_APPROVAL' ? null : undefined,
+      updatedBy: userId
+    }
+  })
+  if (result.count !== 1) throw new Error('Purchase order state changed; refresh and try again')
+  const po = await prisma.purchaseOrder.findFirst({ where: { id, organizationId: orgId } })
+  if (!po) throw new Error('Purchase order not found after status update')
+
+  await logAudit({ organizationId: orgId, userId, action: 'UPDATE', entityType: 'PurchaseOrder', entityId: po.id, oldValues: { status: existing.status }, newValues: { status: po.status, rejectionReason: po.rejectionReason } })
   revalidatePath('/dashboard/procurement/purchase-orders')
   return serializeDecimal(po)
 }
 
 export async function deletePurchaseOrder(id: string) {
   const { userId, orgId } = await getOrganization()
+  await requirePermission('procurement:write')
   const existing = await prisma.purchaseOrder.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Purchase order not found')
+  if (!['DRAFT', 'REJECTED'].includes(existing.status)) {
+    throw new Error('Only draft or rejected purchase orders can be deleted')
+  }
 
   await prisma.purchaseOrder.update({ where: { id }, data: { deletedAt: new Date(), deletedBy: userId } })
   await logAudit({ organizationId: orgId, userId, action: 'DELETE', entityType: 'PurchaseOrder', entityId: id, oldValues: existing as unknown as Record<string, unknown> })
