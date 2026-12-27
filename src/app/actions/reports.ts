@@ -365,3 +365,196 @@ export async function getVat3Summary(startDate: Date, endDate: Date): Promise<Va
     netVatPayable: totalOutputTax - totalInputTax
   })
 }
+
+export type AgingBuckets = {
+  current: number
+  days1To30: number
+  days31To60: number
+  days61To90: number
+  days90Plus: number
+  total: number
+}
+
+export type AgingEntityLine = AgingBuckets & {
+  entityId: string
+  entityName: string
+  documentCount: number
+}
+
+export type AgingReport = {
+  asOfDate: string
+  entities: AgingEntityLine[]
+  totals: AgingBuckets
+}
+
+function buildAgingReport(
+  asOfDate: Date,
+  documents: Array<{
+    entityId: string
+    entityName: string
+    dueDate: Date
+    totalAmount: Decimal | number | string
+    paidAmount: Decimal | number | string
+    exchangeRate?: Decimal | number | string | null
+  }>
+): AgingReport {
+  const asOfUtc = Date.UTC(asOfDate.getUTCFullYear(), asOfDate.getUTCMonth(), asOfDate.getUTCDate())
+  const byEntity = new Map<string, {
+    entityId: string
+    entityName: string
+    documentCount: number
+    current: Decimal
+    days1To30: Decimal
+    days31To60: Decimal
+    days61To90: Decimal
+    days90Plus: Decimal
+    total: Decimal
+  }>()
+
+  const totals = {
+    current: new Decimal(0),
+    days1To30: new Decimal(0),
+    days31To60: new Decimal(0),
+    days61To90: new Decimal(0),
+    days90Plus: new Decimal(0),
+    total: new Decimal(0),
+  }
+
+  for (const doc of documents) {
+    const unpaid = new Decimal(doc.totalAmount).sub(new Decimal(doc.paidAmount))
+    if (unpaid.lessThanOrEqualTo(0)) continue
+
+    const rate = doc.exchangeRate ? new Decimal(doc.exchangeRate) : new Decimal(1)
+    const baseAmount = unpaid.mul(rate)
+
+    const due = new Date(doc.dueDate)
+    const dueUtc = Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate())
+    const daysPastDue = Math.floor((asOfUtc - dueUtc) / 86_400_000)
+
+    const bucket: keyof typeof totals =
+      daysPastDue <= 0 ? 'current'
+      : daysPastDue <= 30 ? 'days1To30'
+      : daysPastDue <= 60 ? 'days31To60'
+      : daysPastDue <= 90 ? 'days61To90'
+      : 'days90Plus'
+
+    const existing = byEntity.get(doc.entityId) || {
+      entityId: doc.entityId,
+      entityName: doc.entityName,
+      documentCount: 0,
+      current: new Decimal(0),
+      days1To30: new Decimal(0),
+      days31To60: new Decimal(0),
+      days61To90: new Decimal(0),
+      days90Plus: new Decimal(0),
+      total: new Decimal(0),
+    }
+
+    existing.documentCount += 1
+    existing[bucket] = existing[bucket].add(baseAmount)
+    existing.total = existing.total.add(baseAmount)
+    byEntity.set(doc.entityId, existing)
+
+    totals[bucket] = totals[bucket].add(baseAmount)
+    totals.total = totals.total.add(baseAmount)
+  }
+
+  const entities: AgingEntityLine[] = Array.from(byEntity.values())
+    .map(item => ({
+      entityId: item.entityId,
+      entityName: item.entityName,
+      documentCount: item.documentCount,
+      current: Number(item.current.toFixed(4)),
+      days1To30: Number(item.days1To30.toFixed(4)),
+      days31To60: Number(item.days31To60.toFixed(4)),
+      days61To90: Number(item.days61To90.toFixed(4)),
+      days90Plus: Number(item.days90Plus.toFixed(4)),
+      total: Number(item.total.toFixed(4)),
+    }))
+    .sort((a, b) => b.total - a.total || a.entityName.localeCompare(b.entityName))
+
+  return serializeDecimal({
+    asOfDate: asOfDate.toISOString(),
+    entities,
+    totals: {
+      current: Number(totals.current.toFixed(4)),
+      days1To30: Number(totals.days1To30.toFixed(4)),
+      days31To60: Number(totals.days31To60.toFixed(4)),
+      days61To90: Number(totals.days61To90.toFixed(4)),
+      days90Plus: Number(totals.days90Plus.toFixed(4)),
+      total: Number(totals.total.toFixed(4)),
+    },
+  })
+}
+
+/**
+ * Generates an Accounts Receivable (AR) aging report in the organization's base currency
+ */
+export async function getAccountsReceivableAging(asOfDate: Date = new Date()): Promise<AgingReport | null> {
+  if (!(asOfDate instanceof Date) || Number.isNaN(asOfDate.getTime())) {
+    throw new Error('Invalid aging report date')
+  }
+  const orgResult = await getOrganization()
+  if (!orgResult) return null
+  const { orgId } = orgResult
+
+  const invoices = await prisma.invoice.findMany({
+    where: {
+      organizationId: orgId,
+      deletedAt: null,
+      status: { in: ['SENT', 'OVERDUE'] },
+      invoiceDate: { lte: asOfDate },
+    },
+    include: {
+      customer: { select: { id: true, companyName: true } },
+    },
+  })
+
+  return buildAgingReport(
+    asOfDate,
+    invoices.map(inv => ({
+      entityId: inv.customer.id,
+      entityName: inv.customer.companyName,
+      dueDate: inv.dueDate,
+      totalAmount: inv.totalAmount,
+      paidAmount: inv.paidAmount,
+      exchangeRate: inv.exchangeRate,
+    }))
+  )
+}
+
+/**
+ * Generates an Accounts Payable (AP) aging report in the organization's base currency
+ */
+export async function getAccountsPayableAging(asOfDate: Date = new Date()): Promise<AgingReport | null> {
+  if (!(asOfDate instanceof Date) || Number.isNaN(asOfDate.getTime())) {
+    throw new Error('Invalid aging report date')
+  }
+  const orgResult = await getOrganization()
+  if (!orgResult) return null
+  const { orgId } = orgResult
+
+  const bills = await prisma.bill.findMany({
+    where: {
+      organizationId: orgId,
+      deletedAt: null,
+      status: { in: ['APPROVED', 'OVERDUE'] },
+      billDate: { lte: asOfDate },
+    },
+    include: {
+      vendor: { select: { id: true, companyName: true } },
+    },
+  })
+
+  return buildAgingReport(
+    asOfDate,
+    bills.map(bill => ({
+      entityId: bill.vendor.id,
+      entityName: bill.vendor.companyName,
+      dueDate: bill.dueDate,
+      totalAmount: bill.totalAmount,
+      paidAmount: bill.paidAmount,
+      exchangeRate: bill.exchangeRate,
+    }))
+  )
+}

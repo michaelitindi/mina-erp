@@ -24,8 +24,10 @@ const createBOMSchema = z.object({
 type CreateBOMInput = z.input<typeof createBOMSchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'manufacturing:read' | 'manufacturing:write' = 'manufacturing:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('MANUFACTURING')
   return { userId, orgId }
 }
@@ -62,7 +64,7 @@ export async function getBOMs() {
 }
 
 export async function createBOM(input: CreateBOMInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('manufacturing:write')
   const validated = createBOMSchema.parse(input)
   const bomNumber = await generateBOMNumber(orgId)
 
@@ -93,7 +95,7 @@ export async function createBOM(input: CreateBOMInput) {
 }
 
 export async function updateBOMStatus(id: string, status: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('manufacturing:write')
   const existing = await prisma.billOfMaterials.findFirst({ where: { id, organizationId: orgId } })
   if (!existing) throw new Error('BOM not found')
 
@@ -127,7 +129,7 @@ const createWorkOrderSchema = z.object({
 type CreateWorkOrderInput = z.input<typeof createWorkOrderSchema>
 
 export async function createWorkOrder(input: CreateWorkOrderInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('manufacturing:write')
   const validated = createWorkOrderSchema.parse(input)
   const workOrderNumber = await generateWONumber(orgId)
 
@@ -153,7 +155,7 @@ export async function createWorkOrder(input: CreateWorkOrderInput) {
 }
 
 export async function updateWorkOrderStatus(id: string, status: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('manufacturing:write')
   const existing = await prisma.workOrder.findFirst({
     where: { id, organizationId: orgId },
     include: {

@@ -187,7 +187,7 @@ const replySchema = z.object({
 type ReplyInput = z.input<typeof replySchema>
 
 export async function addReply(input: ReplyInput) {
-  const { userId } = await auth()
+  const { userId, orgRole } = await auth()
   if (!userId) throw new Error('Must be logged in to reply')
 
   const user = await currentUser()
@@ -202,7 +202,7 @@ export async function addReply(input: ReplyInput) {
       authorName: user.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : user.emailAddresses[0].emailAddress,
       authorEmail: user.emailAddresses[0].emailAddress,
       authorUserId: userId,
-      isOfficial: false, // TODO: Check if user is admin
+      isOfficial: orgRole === 'org:admin',
     },
   })
 
@@ -216,8 +216,9 @@ export async function addReply(input: ReplyInput) {
 // ================================
 
 export async function updateFeedbackStatus(feedbackId: string, status: string) {
-  const { userId } = await auth()
+  const { userId, orgRole } = await auth()
   if (!userId) throw new Error('Must be logged in')
+  if (orgRole !== 'org:admin') throw new Error('Forbidden: admin access required')
 
   // Get current feedback to check old status and author info
   const existingFeedback = await prisma.feedback.findUnique({
@@ -259,8 +260,9 @@ export async function updateFeedbackStatus(feedbackId: string, status: string) {
 }
 
 export async function toggleFeedbackPin(feedbackId: string) {
-  const { userId } = await auth()
+  const { userId, orgRole } = await auth()
   if (!userId) throw new Error('Must be logged in')
+  if (orgRole !== 'org:admin') throw new Error('Forbidden: admin access required')
 
   const feedback = await prisma.feedback.findUnique({ where: { id: feedbackId } })
   if (!feedback) throw new Error('Feedback not found')
@@ -275,8 +277,9 @@ export async function toggleFeedbackPin(feedbackId: string) {
 }
 
 export async function deleteFeedback(feedbackId: string) {
-  const { userId } = await auth()
+  const { userId, orgRole } = await auth()
   if (!userId) throw new Error('Must be logged in')
+  if (orgRole !== 'org:admin') throw new Error('Forbidden: admin access required')
 
   await prisma.feedback.delete({ where: { id: feedbackId } })
   revalidatePath('/feedback')

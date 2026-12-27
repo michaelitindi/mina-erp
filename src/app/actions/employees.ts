@@ -25,8 +25,10 @@ const createEmployeeSchema = z.object({
 type CreateEmployeeInput = z.input<typeof createEmployeeSchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'hr:read' | 'hr:write' = 'hr:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('HR')
   return { userId, orgId }
 }
@@ -71,7 +73,7 @@ export async function getEmployees(page: number = 1, limit: number = 50) {
 }
 
 export async function createEmployee(input: CreateEmployeeInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('hr:write')
   const validated = createEmployeeSchema.parse(input)
   const employeeNumber = await generateEmployeeNumber(orgId)
 
@@ -91,7 +93,7 @@ export async function createEmployee(input: CreateEmployeeInput) {
 }
 
 export async function updateEmployeeStatus(id: string, status: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('hr:write')
   const existing = await prisma.employee.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Employee not found')
 
@@ -110,7 +112,7 @@ export async function updateEmployeeStatus(id: string, status: string) {
 }
 
 export async function deleteEmployee(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('hr:write')
   const existing = await prisma.employee.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Employee not found')
 
@@ -154,7 +156,7 @@ export async function getLeaveRequests() {
 }
 
 export async function createLeaveRequest(input: CreateLeaveInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('hr:write')
   const validated = createLeaveSchema.parse(input)
 
   const startDate = new Date(validated.startDate)
@@ -177,7 +179,7 @@ export async function createLeaveRequest(input: CreateLeaveInput) {
 }
 
 export async function updateLeaveStatus(id: string, status: string, rejectionReason?: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('hr:write')
   const existing = await prisma.leaveRequest.findFirst({ where: { id, organizationId: orgId } })
   if (!existing) throw new Error('Leave request not found')
 
@@ -214,7 +216,7 @@ export async function getEmployeeById(id: string) {
 }
 
 export async function updateEmployeeModules(id: string, modules: string[]) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('hr:write')
   const existing = await prisma.employee.findFirst({ 
     where: { id, organizationId: orgId, deletedAt: null } 
   })
@@ -277,7 +279,7 @@ export async function getPayrollRecords() {
 }
 
 export async function processMonthlyPayroll(year: number, month: number) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('hr:write')
   
   const payPeriodStart = new Date(year, month - 1, 1)
   const payPeriodEnd = new Date(year, month, 0)

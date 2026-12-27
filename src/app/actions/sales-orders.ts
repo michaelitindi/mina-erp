@@ -37,8 +37,10 @@ const createSalesOrderSchema = z.object({
 type CreateSalesOrderInput = z.input<typeof createSalesOrderSchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'sales:read' | 'sales:write' = 'sales:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('SALES')
   return { userId, orgId }
 }
@@ -99,7 +101,7 @@ export async function getSalesOrder(id: string): Promise<any> {
 }
 
 export async function createSalesOrder(input: CreateSalesOrderInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('sales:write')
   const validated = createSalesOrderSchema.parse(input)
   const orderNumber = await generateOrderNumber(orgId)
 
@@ -187,7 +189,7 @@ export async function createSalesOrder(input: CreateSalesOrderInput) {
  * Advanced status update with Inventory Reservation logic
  */
 export async function updateSalesOrderStatus(id: string, status: string): Promise<any> {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('sales:write')
   
   const existing = await (prisma.salesOrder as any).findFirst({ 
     where: { id, organizationId: orgId, deletedAt: null },
@@ -257,7 +259,7 @@ export async function updateSalesOrderStatus(id: string, status: string): Promis
 }
 
 export async function deleteSalesOrder(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('sales:write')
   const existing = await (prisma.salesOrder as any).findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Sales order not found')
 
@@ -274,7 +276,7 @@ export async function deleteSalesOrder(id: string) {
 }
 
 export async function createInvoiceFromSalesOrder(orderId: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('sales:write')
 
   const order = await (prisma.salesOrder as any).findFirst({
     where: { id: orderId, organizationId: orgId, deletedAt: null },

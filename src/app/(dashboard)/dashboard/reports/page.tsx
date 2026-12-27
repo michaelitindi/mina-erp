@@ -9,7 +9,13 @@ import {
   FileText,
   Download,
 } from 'lucide-react'
-import { getProfitAndLoss, getBalanceSheet, getTrialBalance } from '@/app/actions/reports'
+import {
+  getProfitAndLoss,
+  getBalanceSheet,
+  getTrialBalance,
+  getAccountsReceivableAging,
+  getAccountsPayableAging,
+} from '@/app/actions/reports'
 import { checkPermission } from '@/lib/auth'
 import Link from 'next/link'
 import { prisma } from '@/lib/prisma'
@@ -39,10 +45,12 @@ export default async function ReportsPage() {
   const now = new Date()
   const startOfYear = new Date(now.getFullYear(), 0, 1)
   
-  const [pnl, balanceSheet, trialBalance] = await Promise.all([
+  const [pnl, balanceSheet, trialBalance, arAging, apAging] = await Promise.all([
     getProfitAndLoss(startOfYear, now),
     getBalanceSheet(now),
-    getTrialBalance(now)
+    getTrialBalance(now),
+    getAccountsReceivableAging(now),
+    getAccountsPayableAging(now),
   ])
 
   // Handle case where organization is not yet set up or ledger is empty
@@ -149,51 +157,6 @@ export default async function ReportsPage() {
                   <span className="font-mono">{formatCurrency(pnl.totalRevenue, currency)}</span>
                 </div>
               </div>
-
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-900/30 overflow-hidden shadow-xl">
-                <div className="border-b border-zinc-800 bg-zinc-900/50 p-6 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 rounded-lg bg-cyan-500/10"><FileText className="h-5 w-5 text-cyan-400" /></div>
-                    <h2 className="text-lg font-bold text-white uppercase tracking-tight">Trial Balance</h2>
-                  </div>
-                  <span className="text-xs font-black bg-zinc-800 text-zinc-400 px-2 py-1 rounded">
-                    As of {now.toLocaleDateString()}
-                  </span>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full">
-                    <thead>
-                      <tr className="border-b border-zinc-800 text-left text-xs uppercase text-zinc-500">
-                        <th className="px-6 py-3">Account</th>
-                        <th className="px-6 py-3 text-right">Debit</th>
-                        <th className="px-6 py-3 text-right">Credit</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-800/70">
-                      {trialBalance.lines.map(line => (
-                        <tr key={line.accountNumber}>
-                          <td className="px-6 py-3 text-sm text-zinc-300">
-                            <span className="mr-3 font-mono text-zinc-500">{line.accountNumber}</span>{line.accountName}
-                          </td>
-                          <td className="px-6 py-3 text-right font-mono text-sm text-white">
-                            {line.debit ? formatCurrency(line.debit, currency) : '—'}
-                          </td>
-                          <td className="px-6 py-3 text-right font-mono text-sm text-white">
-                            {line.credit ? formatCurrency(line.credit, currency) : '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot className="border-t border-zinc-700 bg-zinc-900/50">
-                      <tr className="font-bold text-white">
-                        <td className="px-6 py-4">Totals</td>
-                        <td className="px-6 py-4 text-right font-mono">{formatCurrency(trialBalance.totalDebit, currency)}</td>
-                        <td className="px-6 py-4 text-right font-mono">{formatCurrency(trialBalance.totalCredit, currency)}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              </section>
             </div>
 
             {/* Expenses Section */}
@@ -289,6 +252,114 @@ export default async function ReportsPage() {
           </div>
         </div>
       </div>
+
+      {/* Trial Balance */}
+      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/30 overflow-hidden shadow-xl">
+        <div className="border-b border-zinc-800 bg-zinc-900/50 p-6 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-cyan-500/10"><FileText className="h-5 w-5 text-cyan-400" /></div>
+            <h2 className="text-lg font-bold text-white uppercase tracking-tight">Trial Balance</h2>
+          </div>
+          <span className="text-xs font-black bg-zinc-800 text-zinc-400 px-2 py-1 rounded">
+            As of {now.toLocaleDateString()}
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr className="border-b border-zinc-800 text-left text-xs uppercase text-zinc-500">
+                <th className="px-6 py-3">Account</th>
+                <th className="px-6 py-3 text-right">Debit</th>
+                <th className="px-6 py-3 text-right">Credit</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-800/70">
+              {trialBalance.lines.map(line => (
+                <tr key={line.accountNumber}>
+                  <td className="px-6 py-3 text-sm text-zinc-300">
+                    <span className="mr-3 font-mono text-zinc-500">{line.accountNumber}</span>{line.accountName}
+                  </td>
+                  <td className="px-6 py-3 text-right font-mono text-sm text-white">
+                    {line.debit ? formatCurrency(line.debit, currency) : '—'}
+                  </td>
+                  <td className="px-6 py-3 text-right font-mono text-sm text-white">
+                    {line.credit ? formatCurrency(line.credit, currency) : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="border-t border-zinc-700 bg-zinc-900/50">
+              <tr className="font-bold text-white">
+                <td className="px-6 py-4">Totals</td>
+                <td className="px-6 py-4 text-right font-mono">{formatCurrency(trialBalance.totalDebit, currency)}</td>
+                <td className="px-6 py-4 text-right font-mono">{formatCurrency(trialBalance.totalCredit, currency)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
+
+      {/* AR & AP Aging Reports */}
+      {(arAging || apAging) && (
+        <div className="grid gap-8 lg:grid-cols-2">
+          {[
+            { title: 'Accounts Receivable Aging', subtitle: 'Customer', accent: 'text-emerald-400', report: arAging },
+            { title: 'Accounts Payable Aging', subtitle: 'Vendor', accent: 'text-amber-400', report: apAging },
+          ].map(({ title, subtitle, accent, report }) => report && (
+            <section key={title} className="rounded-2xl border border-zinc-800 bg-zinc-900/30 overflow-hidden shadow-xl">
+              <div className="border-b border-zinc-800 bg-zinc-900/50 p-6 flex items-center justify-between">
+                <h2 className="text-lg font-bold text-white uppercase tracking-tight">{title}</h2>
+                <span className={`text-sm font-mono font-bold ${accent}`}>
+                  {formatCurrency(report.totals.total, currency)}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-zinc-800 text-left uppercase text-zinc-500">
+                      <th className="px-4 py-3">{subtitle}</th>
+                      <th className="px-3 py-3 text-right">Current</th>
+                      <th className="px-3 py-3 text-right">1-30d</th>
+                      <th className="px-3 py-3 text-right">31-60d</th>
+                      <th className="px-3 py-3 text-right">61-90d</th>
+                      <th className="px-3 py-3 text-right">90+d</th>
+                      <th className="px-4 py-3 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/70">
+                    {report.entities.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-6 text-center text-zinc-500">No open balances</td>
+                      </tr>
+                    ) : report.entities.map(entity => (
+                      <tr key={entity.entityId}>
+                        <td className="px-4 py-3 text-zinc-200 font-medium">{entity.entityName}</td>
+                        <td className="px-3 py-3 text-right font-mono text-zinc-300">{formatCurrency(entity.current, currency)}</td>
+                        <td className="px-3 py-3 text-right font-mono text-zinc-300">{formatCurrency(entity.days1To30, currency)}</td>
+                        <td className="px-3 py-3 text-right font-mono text-zinc-300">{formatCurrency(entity.days31To60, currency)}</td>
+                        <td className="px-3 py-3 text-right font-mono text-zinc-300">{formatCurrency(entity.days61To90, currency)}</td>
+                        <td className="px-3 py-3 text-right font-mono text-red-400">{formatCurrency(entity.days90Plus, currency)}</td>
+                        <td className="px-4 py-3 text-right font-mono font-semibold text-white">{formatCurrency(entity.total, currency)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t border-zinc-700 bg-zinc-900/50 font-bold text-white">
+                    <tr>
+                      <td className="px-4 py-3">Totals</td>
+                      <td className="px-3 py-3 text-right font-mono">{formatCurrency(report.totals.current, currency)}</td>
+                      <td className="px-3 py-3 text-right font-mono">{formatCurrency(report.totals.days1To30, currency)}</td>
+                      <td className="px-3 py-3 text-right font-mono">{formatCurrency(report.totals.days31To60, currency)}</td>
+                      <td className="px-3 py-3 text-right font-mono">{formatCurrency(report.totals.days61To90, currency)}</td>
+                      <td className="px-3 py-3 text-right font-mono text-red-400">{formatCurrency(report.totals.days90Plus, currency)}</td>
+                      <td className="px-4 py-3 text-right font-mono">{formatCurrency(report.totals.total, currency)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

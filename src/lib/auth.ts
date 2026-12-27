@@ -7,7 +7,9 @@ export type Permission =
   | 'finance:approve'
   | 'hr:read' | 'hr:write'
   | 'inventory:read' | 'inventory:write'
+  | 'manufacturing:read' | 'manufacturing:write'
   | 'sales:read' | 'sales:write'
+  | 'crm:read' | 'crm:write'
   | 'procurement:write' | 'procurement:approve'
   | 'reports:read'
 
@@ -22,8 +24,22 @@ const rolePermissions: Record<string, Permission[]> = {
     'reports:read',
   ],
   'org:procurement_manager': ['procurement:write', 'procurement:approve'],
+  'org:inventory_manager': [
+    'inventory:read',
+    'inventory:write',
+    'manufacturing:read',
+    'manufacturing:write',
+    'reports:read',
+  ],
   'org:hr_manager': ['hr:read', 'hr:write', 'reports:read'],
-  'org:sales_manager': ['sales:read', 'sales:write', 'inventory:read', 'reports:read'],
+  'org:sales_manager': [
+    'sales:read',
+    'sales:write',
+    'crm:read',
+    'crm:write',
+    'inventory:read',
+    'reports:read',
+  ],
   'org:employee': [],
 }
 

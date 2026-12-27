@@ -18,8 +18,10 @@ const createWarehouseSchema = z.object({
 type CreateWarehouseInput = z.input<typeof createWarehouseSchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'inventory:read' | 'inventory:write' = 'inventory:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('INVENTORY')
   return { userId, orgId }
 }
@@ -34,7 +36,7 @@ export async function getWarehouses() {
 }
 
 export async function createWarehouse(input: CreateWarehouseInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('inventory:write')
   const validated = createWarehouseSchema.parse(input)
 
   // If setting as default, unset other defaults
@@ -59,7 +61,7 @@ export async function createWarehouse(input: CreateWarehouseInput) {
 }
 
 export async function deleteWarehouse(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('inventory:write')
   const existing = await prisma.warehouse.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Warehouse not found')
 

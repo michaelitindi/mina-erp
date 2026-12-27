@@ -8,8 +8,10 @@ import { createCustomerSchema, type CreateCustomerInput } from '@/lib/validation
 import { serializeDecimal } from '@/lib/utils'
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'crm:read' | 'crm:write' = 'crm:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('CRM')
   return { userId, orgId }
 }
@@ -86,7 +88,7 @@ export async function getCustomer(id: string) {
 }
 
 export async function createCustomer(input: CreateCustomerInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
   
   const validated = createCustomerSchema.parse(input)
   const customerNumber = await generateCustomerNumber(orgId)
@@ -114,7 +116,7 @@ export async function createCustomer(input: CreateCustomerInput) {
 }
 
 export async function deleteCustomer(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
 
   const existing = await prisma.customer.findFirst({
     where: { id, organizationId: orgId, deletedAt: null }

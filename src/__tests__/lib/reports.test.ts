@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
-import { getBalanceSheet, getProfitAndLoss, getTrialBalance } from '@/app/actions/reports'
+import {
+  getAccountsPayableAging,
+  getAccountsReceivableAging,
+  getBalanceSheet,
+  getProfitAndLoss,
+  getTrialBalance,
+} from '@/app/actions/reports'
 import { Decimal } from '@prisma/client/runtime/library'
 
 vi.mock('@clerk/nextjs/server', () => ({
@@ -12,6 +18,8 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     organization: { findUnique: vi.fn() },
     account: { findMany: vi.fn() },
+    invoice: { findMany: vi.fn() },
+    bill: { findMany: vi.fn() },
   },
 }))
 
@@ -148,6 +156,112 @@ describe('financial statements', () => {
             },
           },
         },
+      },
+    })
+  })
+
+  it('buckets AR aging in base currency with partial payments and foreign exchange rates', async () => {
+    const asOfDate = new Date('2026-06-30T00:00:00.000Z')
+    vi.mocked(prisma.invoice.findMany).mockResolvedValue([
+      {
+        dueDate: new Date('2026-07-10T00:00:00.000Z'), // current
+        totalAmount: new Decimal('100'),
+        paidAmount: new Decimal('20'),
+        exchangeRate: new Decimal('1.5'), // unpaid 80 * 1.5 = 120
+        customer: { id: 'cust-1', companyName: 'Acme Corp' },
+      },
+      {
+        dueDate: new Date('2026-06-15T00:00:00.000Z'), // 15 days past due (1-30)
+        totalAmount: new Decimal('50'),
+        paidAmount: new Decimal('0'),
+        exchangeRate: null, // defaults to 1 => 50
+        customer: { id: 'cust-1', companyName: 'Acme Corp' },
+      },
+      {
+        dueDate: new Date('2026-03-01T00:00:00.000Z'), // >90 days past due
+        totalAmount: new Decimal('200'),
+        paidAmount: new Decimal('0'),
+        exchangeRate: new Decimal('1'),
+        customer: { id: 'cust-2', companyName: 'Beta Ltd' },
+      },
+    ] as never)
+
+    const aging = await getAccountsReceivableAging(asOfDate)
+
+    expect(aging).toEqual({
+      asOfDate: asOfDate.toISOString(),
+      entities: [
+        {
+          entityId: 'cust-2',
+          entityName: 'Beta Ltd',
+          documentCount: 1,
+          current: 0,
+          days1To30: 0,
+          days31To60: 0,
+          days61To90: 0,
+          days90Plus: 200,
+          total: 200,
+        },
+        {
+          entityId: 'cust-1',
+          entityName: 'Acme Corp',
+          documentCount: 2,
+          current: 120,
+          days1To30: 50,
+          days31To60: 0,
+          days61To90: 0,
+          days90Plus: 0,
+          total: 170,
+        },
+      ],
+      totals: {
+        current: 120,
+        days1To30: 50,
+        days31To60: 0,
+        days61To90: 0,
+        days90Plus: 200,
+        total: 370,
+      },
+    })
+  })
+
+  it('buckets AP aging for approved and overdue bills only and rejects invalid dates', async () => {
+    await expect(getAccountsPayableAging(new Date('invalid'))).rejects.toThrow('Invalid aging report date')
+
+    const asOfDate = new Date('2026-06-30T00:00:00.000Z')
+    vi.mocked(prisma.bill.findMany).mockResolvedValue([
+      {
+        dueDate: new Date('2026-05-15T00:00:00.000Z'), // 46 days past due (31-60)
+        totalAmount: new Decimal('300'),
+        paidAmount: new Decimal('100'),
+        exchangeRate: new Decimal('1'),
+        vendor: { id: 'vend-1', companyName: 'Supply Co' },
+      },
+      {
+        dueDate: new Date('2026-04-20T00:00:00.000Z'), // 71 days past due (61-90)
+        totalAmount: new Decimal('75'),
+        paidAmount: new Decimal('0'),
+        exchangeRate: new Decimal('2'), // 150
+        vendor: { id: 'vend-1', companyName: 'Supply Co' },
+      },
+    ] as never)
+
+    const aging = await getAccountsPayableAging(asOfDate)
+
+    expect(aging?.totals).toEqual({
+      current: 0,
+      days1To30: 0,
+      days31To60: 200,
+      days61To90: 150,
+      days90Plus: 0,
+      total: 350,
+    })
+    expect(vi.mocked(prisma.bill.findMany).mock.calls[0][0]).toMatchObject({
+      where: {
+        organizationId: 'org-1',
+        deletedAt: null,
+        status: { in: ['APPROVED', 'OVERDUE'] },
+        billDate: { lte: asOfDate },
       },
     })
   })
