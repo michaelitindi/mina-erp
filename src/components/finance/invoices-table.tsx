@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { deleteInvoice, updateInvoiceStatus } from '@/app/actions/invoices'
-import { Trash2, Eye, Send, CheckCircle } from 'lucide-react'
+import { Trash2, Eye, Send, CheckCircle, Printer } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
 
 interface Invoice {
@@ -135,6 +135,14 @@ export function InvoicesTable({ invoices, currency = 'USD' }: InvoicesTableProps
                     title="View"
                   >
                     <Eye className="h-4 w-4" />
+                  </Link>
+                  <Link
+                    href={`/print/invoice/${invoice.id}`}
+                    target="_blank"
+                    className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-700 hover:text-white transition-colors"
+                    title="Print / Save PDF"
+                  >
+                    <Printer className="h-4 w-4" />
                   </Link>
                   {invoice.status === 'DRAFT' && (
                     <button

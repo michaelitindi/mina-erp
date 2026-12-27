@@ -1,6 +1,7 @@
 import { getCustomers } from '@/app/actions/customers'
 import { CustomersTable } from '@/components/crm/customers-table'
 import { CreateCustomerButton } from '@/components/crm/customer-buttons'
+import { CsvImportButton } from '@/components/shared/csv-import-button'
 import { Users, Building2 } from 'lucide-react'
 
 export default async function CustomersPage() {
@@ -17,7 +18,10 @@ export default async function CustomersPage() {
           <h1 className="text-2xl font-bold text-white">Customers</h1>
           <p className="text-zinc-500">Manage your customer relationships</p>
         </div>
-        <CreateCustomerButton />
+        <div className="flex items-center gap-2">
+          <CsvImportButton entity="customers" />
+          <CreateCustomerButton />
+        </div>
       </div>
 
       {/* Summary Cards */}
@@ -66,7 +70,10 @@ export default async function CustomersPage() {
             Get started by adding your first customer.
           </p>
           <div className="mt-6">
-            <CreateCustomerButton />
+            <div className="flex items-center gap-2">
+          <CsvImportButton entity="customers" />
+          <CreateCustomerButton />
+        </div>
           </div>
         </div>
       ) : (

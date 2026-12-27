@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic'
 import { getProducts, getProductStats } from '@/app/actions/products'
 import { ProductsTable } from '@/components/inventory/products-table'
 import { CreateProductButton } from '@/components/inventory/product-buttons'
+import { CsvImportButton } from '@/components/shared/csv-import-button'
 import { Package, TriangleAlert as AlertTriangle, CircleCheck as CheckCircle, DollarSign } from 'lucide-react'
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
@@ -37,7 +38,10 @@ export default async function ProductsPage() {
           <h1 className="text-2xl font-bold text-white">Products</h1>
           <p className="text-zinc-500">Manage your inventory items</p>
         </div>
-        <CreateProductButton isKenyan={country === 'KE'} />
+        <div className="flex items-center gap-2">
+          <CsvImportButton entity="products" />
+          <CreateProductButton isKenyan={country === 'KE'} />
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-4">

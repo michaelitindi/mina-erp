@@ -1,6 +1,7 @@
 import { getVendors } from '@/app/actions/vendors'
 import { VendorsTable } from '@/components/crm/vendors-table'
 import { CreateVendorButton } from '@/components/crm/vendor-buttons'
+import { CsvImportButton } from '@/components/shared/csv-import-button'
 import { Truck, Building2 } from 'lucide-react'
 
 export default async function VendorsPage() {
@@ -16,7 +17,10 @@ export default async function VendorsPage() {
           <h1 className="text-2xl font-bold text-white">Vendors</h1>
           <p className="text-zinc-500">Manage your suppliers and vendors</p>
         </div>
-        <CreateVendorButton />
+        <div className="flex items-center gap-2">
+          <CsvImportButton entity="vendors" />
+          <CreateVendorButton />
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">

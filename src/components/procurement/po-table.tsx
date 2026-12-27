@@ -2,8 +2,9 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { deletePurchaseOrder, updatePOStatus } from '@/app/actions/purchase-orders'
-import { Trash2, Send, CheckCircle, XCircle, FileCheck } from 'lucide-react'
+import { Trash2, Send, CheckCircle, XCircle, FileCheck, Printer } from 'lucide-react'
 
 interface PurchaseOrder {
   id: string
@@ -79,6 +80,9 @@ export function POTable({ orders }: { orders: PurchaseOrder[] }) {
               <td className="px-6 py-4"><span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${statusColors[po.status]}`}>{po.status}</span></td>
               <td className="px-6 py-4 text-right">
                 <div className="flex justify-end gap-1">
+                  <Link href={`/print/purchase-order/${po.id}`} target="_blank" className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-700 hover:text-white transition-colors" title="Print / Save PDF">
+                    <Printer className="h-4 w-4" />
+                  </Link>
                   {(po.status === 'DRAFT' || po.status === 'REJECTED') && (
                     <button onClick={() => handleStatusChange(po.id, 'PENDING_APPROVAL')} disabled={processingId === po.id} className="rounded-lg p-1.5 text-zinc-500 hover:bg-blue-600/20 hover:text-blue-400 transition-colors disabled:opacity-50" title="Submit for approval">
                       <Send className="h-4 w-4" />
