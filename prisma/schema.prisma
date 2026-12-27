@@ -43,9 +43,10 @@ model Organization {
   updatedAt   DateTime @updatedAt
 
   // Relations
-  auditLogs         AuditLog[]
-  accountingPeriods AccountingPeriod[]
-  accounts          Account[]
+  auditLogs          AuditLog[]
+  accountingPeriods  AccountingPeriod[]
+  bankStatementLines BankStatementLine[]
+  accounts           Account[]
   customers     Customer[]
   vendors       Vendor[]
   invoices      Invoice[]
@@ -132,6 +133,30 @@ model AccountingPeriod {
   @@unique([organizationId, name])
   @@index([organizationId, status])
   @@index([organizationId, startDate, endDate])
+}
+
+// Bank Statement Lines (Bank Reconciliation)
+model BankStatementLine {
+  id                   String    @id @default(cuid())
+  organizationId       String
+  accountNumber        String    @default("1010")
+  statementDate        DateTime
+  description          String
+  reference            String?
+  amount               Decimal   @db.Decimal(20, 4) // positive = deposit, negative = withdrawal
+  status               String    @default("UNMATCHED") // UNMATCHED, MATCHED, IGNORED
+  matchedTransactionId String?
+  reconciledBy         String?
+  reconciledAt         DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  createdBy            String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@index([organizationId, statementDate])
+  @@index([matchedTransactionId])
 }
 
 // Chart of Accounts
