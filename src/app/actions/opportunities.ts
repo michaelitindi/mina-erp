@@ -22,8 +22,10 @@ const createOpportunitySchema = z.object({
 type CreateOpportunityInput = z.input<typeof createOpportunitySchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'crm:read' | 'crm:write' = 'crm:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('CRM')
   return { userId, orgId }
 }
@@ -63,7 +65,7 @@ export async function getOpportunity(id: string) {
 }
 
 export async function createOpportunity(input: CreateOpportunityInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
   const validated = createOpportunitySchema.parse(input)
   const opportunityNumber = await generateOpportunityNumber(orgId)
 
@@ -90,7 +92,7 @@ export async function createOpportunity(input: CreateOpportunityInput) {
 }
 
 export async function updateOpportunityStage(id: string, stage: string, lostReason?: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
   const existing = await prisma.opportunity.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Opportunity not found')
 
@@ -113,7 +115,7 @@ export async function updateOpportunityStage(id: string, stage: string, lostReas
 }
 
 export async function deleteOpportunity(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
   const existing = await prisma.opportunity.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Opportunity not found')
 

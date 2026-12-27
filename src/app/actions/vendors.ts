@@ -8,8 +8,10 @@ import { createVendorSchema, type CreateVendorInput } from '@/lib/validations/fi
 import { serializeDecimal } from '@/lib/utils'
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'procurement:read' | 'procurement:write' = 'procurement:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('CRM')
   return { userId, orgId }
 }
@@ -65,7 +67,7 @@ export async function getVendors(page: number = 1, limit: number = 50) {
 }
 
 export async function createVendor(input: CreateVendorInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('procurement:write')
   
   const validated = createVendorSchema.parse(input)
   const vendorNumber = await generateVendorNumber(orgId)
@@ -93,7 +95,7 @@ export async function createVendor(input: CreateVendorInput) {
 }
 
 export async function deleteVendor(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('procurement:write')
 
   const existing = await prisma.vendor.findFirst({
     where: { id, organizationId: orgId, deletedAt: null }

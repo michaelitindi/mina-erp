@@ -7,8 +7,10 @@ import { Decimal } from '@prisma/client/runtime/library'
 import { serializeDecimal } from '@/lib/utils'
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'sales:read' | 'sales:write' = 'sales:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('POS')
   return { clerkUserId: userId, orgId }
 }
@@ -30,7 +32,7 @@ export async function createTerminal(data: {
   name: string
   location?: string
 }) {
-  const { orgId } = await getOrganization()
+  const { orgId } = await getOrganization('sales:write')
   
   const terminal = await prisma.pOSTerminal.create({
     data: {
@@ -49,7 +51,7 @@ export async function updateTerminal(id: string, data: {
   location?: string
   status?: string
 }) {
-  const { orgId } = await getOrganization()
+  const { orgId } = await getOrganization('sales:write')
   
   const terminal = await prisma.pOSTerminal.update({
     where: { id, organizationId: orgId },
@@ -61,7 +63,7 @@ export async function updateTerminal(id: string, data: {
 }
 
 export async function deleteTerminal(id: string) {
-  const { orgId } = await getOrganization()
+  const { orgId } = await getOrganization('sales:write')
   
   await prisma.pOSTerminal.delete({
     where: { id, organizationId: orgId },
@@ -112,7 +114,7 @@ export async function openSession(data: {
   terminalId: string
   openingCash: number
 }) {
-  const { orgId, clerkUserId } = await getOrganization()
+  const { orgId, clerkUserId } = await getOrganization('sales:write')
   
   // Check if user already has an open session
   const existingSession = await prisma.pOSSession.findFirst({
@@ -154,7 +156,7 @@ export async function closeSession(id: string, data: {
   closingCash: number
   notes?: string
 }) {
-  const { orgId } = await getOrganization()
+  const { orgId } = await getOrganization('sales:write')
   
   // Get session with cash sales
   const session = await prisma.pOSSession.findUnique({
@@ -261,7 +263,7 @@ export async function createSale(data: {
   discountType?: string
   taxAmount?: number
 }) {
-  const { orgId, clerkUserId } = await getOrganization()
+  const { orgId, clerkUserId } = await getOrganization('sales:write')
   
   // Calculate totals
   const subtotal = data.items.reduce((sum, item) => {
@@ -390,7 +392,7 @@ export async function createSale(data: {
 }
 
 export async function voidSale(id: string, reason?: string) {
-  const { orgId, clerkUserId } = await getOrganization()
+  const { orgId, clerkUserId } = await getOrganization('sales:write')
   
   const sale = await prisma.pOSSale.findUnique({
     where: { id, organizationId: orgId },

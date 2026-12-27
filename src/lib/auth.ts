@@ -10,7 +10,9 @@ export type Permission =
   | 'manufacturing:read' | 'manufacturing:write'
   | 'sales:read' | 'sales:write'
   | 'crm:read' | 'crm:write'
-  | 'procurement:write' | 'procurement:approve'
+  | 'procurement:read' | 'procurement:write' | 'procurement:approve'
+  | 'projects:read' | 'projects:write'
+  | 'documents:read' | 'documents:write'
   | 'reports:read'
 
 const rolePermissions: Record<string, Permission[]> = {
@@ -19,28 +21,41 @@ const rolePermissions: Record<string, Permission[]> = {
     'finance:read',
     'finance:write',
     'finance:approve',
+    'procurement:read',
     'procurement:write',
     'procurement:approve',
+    'projects:read',
+    'documents:read',
     'reports:read',
   ],
-  'org:procurement_manager': ['procurement:write', 'procurement:approve'],
+  'org:procurement_manager': [
+    'procurement:read',
+    'procurement:write',
+    'procurement:approve',
+    'projects:read',
+    'documents:read',
+  ],
   'org:inventory_manager': [
     'inventory:read',
     'inventory:write',
     'manufacturing:read',
     'manufacturing:write',
+    'projects:read',
+    'documents:read',
     'reports:read',
   ],
-  'org:hr_manager': ['hr:read', 'hr:write', 'reports:read'],
+  'org:hr_manager': ['hr:read', 'hr:write', 'projects:read', 'documents:read', 'reports:read'],
   'org:sales_manager': [
     'sales:read',
     'sales:write',
     'crm:read',
     'crm:write',
     'inventory:read',
+    'projects:read',
+    'documents:read',
     'reports:read',
   ],
-  'org:employee': [],
+  'org:employee': ['projects:read', 'documents:read'],
 }
 
 export async function checkPermission(permission: Permission): Promise<boolean> {

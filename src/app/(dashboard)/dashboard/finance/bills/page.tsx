@@ -13,12 +13,40 @@ export default async function BillsPage() {
   const { orgId } = await auth()
   const org = orgId ? await prisma.organization.findUnique({
     where: { clerkOrgId: orgId },
-    select: { currency: true }
+    select: { id: true, currency: true }
   }) : null
   const currency = org?.currency || 'USD'
 
-  const [bills, vendorsResult] = await Promise.all([getBills(), getVendors()])
+  const [bills, vendorsResult, rawPurchaseOrders] = await Promise.all([
+    getBills(),
+    getVendors(),
+    org
+      ? prisma.purchaseOrder.findMany({
+          where: {
+            organizationId: org.id,
+            deletedAt: null,
+            status: { in: ['SENT', 'CONFIRMED', 'PARTIAL', 'RECEIVED'] },
+          },
+          select: {
+            id: true,
+            poNumber: true,
+            vendorId: true,
+            status: true,
+            totalAmount: true,
+          },
+          orderBy: { orderDate: 'desc' },
+          take: 100,
+        })
+      : Promise.resolve([]),
+  ])
   const vendors = vendorsResult.items
+  const purchaseOrders = rawPurchaseOrders.map(po => ({
+    id: po.id,
+    poNumber: po.poNumber,
+    vendorId: po.vendorId,
+    status: po.status,
+    totalAmount: Number(po.totalAmount),
+  }))
 
   const stats = {
     total: bills.length,
@@ -37,7 +65,7 @@ export default async function BillsPage() {
           <h1 className="text-2xl font-bold text-white">Bills</h1>
           <p className="text-zinc-500">Manage your accounts payable</p>
         </div>
-        <CreateBillButton vendors={vendors} currency={currency} />
+        <CreateBillButton vendors={vendors} purchaseOrders={purchaseOrders} currency={currency} />
       </div>
 
       <div className="grid gap-4 md:grid-cols-4">
@@ -72,7 +100,7 @@ export default async function BillsPage() {
           <CreditCard className="mx-auto h-12 w-12 text-zinc-700" />
           <h3 className="mt-4 text-lg font-semibold text-white">No bills yet</h3>
           <p className="mt-2 text-zinc-500">Record your first bill to start tracking expenses.</p>
-          <div className="mt-6"><CreateBillButton vendors={vendors} currency={currency} /></div>
+          <div className="mt-6"><CreateBillButton vendors={vendors} purchaseOrders={purchaseOrders} currency={currency} /></div>
         </div>
       ) : (
         <BillsTable bills={bills} currency={currency} />

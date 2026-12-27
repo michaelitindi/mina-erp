@@ -1,7 +1,7 @@
 'use client'
 
 import { ModuleNav } from '@/components/shared/module-nav'
-import { FileText, Receipt, CreditCard, DollarSign, PiggyBank } from 'lucide-react'
+import { FileText, Receipt, CreditCard, DollarSign, PiggyBank, Lock } from 'lucide-react'
 
 const financeNavItems = [
   { name: 'Chart of Accounts', href: '/dashboard/finance/accounts', icon: FileText },
@@ -9,6 +9,7 @@ const financeNavItems = [
   { name: 'Bills', href: '/dashboard/finance/bills', icon: CreditCard },
   { name: 'Payments', href: '/dashboard/finance/payments', icon: DollarSign },
   { name: 'Budgets', href: '/dashboard/finance/budgets', icon: PiggyBank },
+  { name: 'Periods', href: '/dashboard/finance/periods', icon: Lock },
 ]
 
 export function FinanceModuleNav() {

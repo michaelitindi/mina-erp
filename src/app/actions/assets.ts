@@ -27,8 +27,10 @@ const createAssetSchema = z.object({
 type CreateAssetInput = z.input<typeof createAssetSchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'finance:read' | 'finance:write' = 'finance:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('ASSETS')
   return { userId, orgId }
 }
@@ -54,7 +56,7 @@ export async function getAssets() {
 }
 
 export async function createAsset(input: CreateAssetInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('finance:write')
   const validated = createAssetSchema.parse(input)
   const assetNumber = await generateAssetNumber(orgId)
 
@@ -76,7 +78,7 @@ export async function createAsset(input: CreateAssetInput) {
 }
 
 export async function updateAssetStatus(id: string, status: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('finance:write')
   const existing = await prisma.asset.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Asset not found')
 
@@ -87,7 +89,7 @@ export async function updateAssetStatus(id: string, status: string) {
 }
 
 export async function deleteAsset(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('finance:write')
   const existing = await prisma.asset.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Asset not found')
 
@@ -129,7 +131,7 @@ async function getOrCreateAccount(tx: any, orgId: string, userId: string, accoun
 
 // Calculate depreciation for an asset and post to General Ledger
 export async function calculateDepreciation(assetId: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('finance:write')
   const asset = await prisma.asset.findFirst({ where: { id: assetId, organizationId: orgId, deletedAt: null } })
   if (!asset) throw new Error('Asset not found')
 

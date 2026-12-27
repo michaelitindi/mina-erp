@@ -7,8 +7,8 @@ import {
   PieChart,
   BarChart3,
   FileText,
-  Download,
 } from 'lucide-react'
+import { ExportGLButton } from '@/components/reports/export-gl-button'
 import {
   getProfitAndLoss,
   getBalanceSheet,
@@ -87,9 +87,11 @@ export default async function ReportsPage() {
           <p className="text-zinc-500">Professional accounting reports from General Ledger</p>
         </div>
         <div className="flex gap-3">
-          <button className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-800 transition-all shadow-sm">
-            <Download className="h-4 w-4" />Export GL
-          </button>
+          <ExportGLButton
+            lines={trialBalance.lines}
+            currency={currency}
+            asOfDate={now.toISOString().split('T')[0]}
+          />
         </div>
       </div>
 

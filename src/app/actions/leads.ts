@@ -28,8 +28,10 @@ const createLeadSchema = z.object({
 type CreateLeadInput = z.infer<typeof createLeadSchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'crm:read' | 'crm:write' = 'crm:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('CRM')
   return { userId, orgId }
 }
@@ -63,7 +65,7 @@ export async function getLead(id: string) {
 }
 
 export async function createLead(input: CreateLeadInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
   const validated = createLeadSchema.parse(input)
   const leadNumber = await generateLeadNumber(orgId)
 
@@ -84,7 +86,7 @@ export async function createLead(input: CreateLeadInput) {
 }
 
 export async function updateLeadStatus(id: string, status: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
   const existing = await prisma.lead.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Lead not found')
 
@@ -99,7 +101,7 @@ export async function updateLeadStatus(id: string, status: string) {
 }
 
 export async function convertLeadToCustomer(leadId: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
   const lead = await prisma.lead.findFirst({ where: { id: leadId, organizationId: orgId, deletedAt: null } })
   if (!lead) throw new Error('Lead not found')
   if (lead.status === 'CONVERTED') throw new Error('Lead already converted')
@@ -147,7 +149,7 @@ export async function convertLeadToCustomer(leadId: string) {
 }
 
 export async function deleteLead(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('crm:write')
   const existing = await prisma.lead.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Lead not found')
 

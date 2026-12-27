@@ -7,16 +7,31 @@ import { Plus, X, Trash2 } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
 
 interface Vendor { id: string; vendorNumber: string; companyName: string }
+interface PurchaseOrderOption { id: string; poNumber: string; vendorId: string; status: string; totalAmount: number }
 interface LineItem { description: string; quantity: number; unitPrice: number; taxRate: number }
 
-export function CreateBillButton({ vendors, currency = 'USD' }: { vendors: Vendor[], currency?: string }) {
+export function CreateBillButton({
+  vendors,
+  purchaseOrders = [],
+  currency = 'USD',
+}: {
+  vendors: Vendor[]
+  purchaseOrders?: PurchaseOrderOption[]
+  currency?: string
+}) {
   const [isOpen, setIsOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
+  const [selectedVendorId, setSelectedVendorId] = useState('')
+  const [selectedPoId, setSelectedPoId] = useState('')
   const [lineItems, setLineItems] = useState<LineItem[]>([{ description: '', quantity: 1, unitPrice: 0, taxRate: 0 }])
   const [currencyCode, setCurrencyCode] = useState(currency.toUpperCase())
   const [exchangeRate, setExchangeRate] = useState('1')
   const router = useRouter()
+
+  const vendorPOs = selectedVendorId
+    ? purchaseOrders.filter(po => po.vendorId === selectedVendorId)
+    : []
 
   function addLineItem() { setLineItems([...lineItems, { description: '', quantity: 1, unitPrice: 0, taxRate: 0 }]) }
   function removeLineItem(index: number) { if (lineItems.length > 1) setLineItems(lineItems.filter((_, i) => i !== index)) }
@@ -39,6 +54,7 @@ export function CreateBillButton({ vendors, currency = 'USD' }: { vendors: Vendo
     try {
       await createBill({
         vendorId: formData.get('vendorId') as string,
+        purchaseOrderId: selectedPoId || null,
         billDate: new Date(formData.get('billDate') as string),
         dueDate: new Date(formData.get('dueDate') as string),
         currencyCode,
@@ -47,6 +63,8 @@ export function CreateBillButton({ vendors, currency = 'USD' }: { vendors: Vendo
         notes: formData.get('notes') as string || null,
       })
       setIsOpen(false)
+      setSelectedVendorId('')
+      setSelectedPoId('')
       setLineItems([{ description: '', quantity: 1, unitPrice: 0, taxRate: 0 }])
       router.refresh()
     } catch (err) {
@@ -79,7 +97,16 @@ export function CreateBillButton({ vendors, currency = 'USD' }: { vendors: Vendo
               <div className="grid grid-cols-3 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-zinc-400 mb-1">Vendor *</label>
-                  <select name="vendorId" required className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none">
+                  <select
+                    name="vendorId"
+                    required
+                    value={selectedVendorId}
+                    onChange={(e) => {
+                      setSelectedVendorId(e.target.value)
+                      setSelectedPoId('')
+                    }}
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none"
+                  >
                     <option value="">Select vendor...</option>
                     {vendors.map(v => <option key={v.id} value={v.id}>{v.companyName}</option>)}
                   </select>
@@ -93,6 +120,27 @@ export function CreateBillButton({ vendors, currency = 'USD' }: { vendors: Vendo
                   <input name="dueDate" type="date" required defaultValue={defaultDueDate} className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none" />
                 </div>
               </div>
+
+              {vendorPOs.length > 0 && (
+                <div>
+                  <label className="block text-sm font-medium text-zinc-400 mb-1">
+                    Linked Purchase Order (Optional — enables 3-Way Match)
+                  </label>
+                  <select
+                    name="purchaseOrderId"
+                    value={selectedPoId}
+                    onChange={(e) => setSelectedPoId(e.target.value)}
+                    className="w-full rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-white focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="">No linked PO</option>
+                    {vendorPOs.map(po => (
+                      <option key={po.id} value={po.id}>
+                        {po.poNumber} ({po.status}) — {formatCurrency(po.totalAmount, currency)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-3">

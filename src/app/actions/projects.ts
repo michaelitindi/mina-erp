@@ -21,8 +21,10 @@ const createProjectSchema = z.object({
 type CreateProjectInput = z.input<typeof createProjectSchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'projects:read' | 'projects:write' = 'projects:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('PROJECTS')
   return { userId, orgId }
 }
@@ -56,7 +58,7 @@ export async function getProject(id: string) {
 }
 
 export async function createProject(input: CreateProjectInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('projects:write')
   const validated = createProjectSchema.parse(input)
   const projectNumber = await generateProjectNumber(orgId)
 
@@ -76,7 +78,7 @@ export async function createProject(input: CreateProjectInput) {
 }
 
 export async function updateProjectStatus(id: string, status: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('projects:write')
   const existing = await prisma.project.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Project not found')
 
@@ -87,7 +89,7 @@ export async function updateProjectStatus(id: string, status: string) {
 }
 
 export async function updateProjectProgress(id: string, progress: number) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('projects:write')
   const existing = await prisma.project.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Project not found')
 
@@ -97,7 +99,7 @@ export async function updateProjectProgress(id: string, progress: number) {
 }
 
 export async function deleteProject(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('projects:write')
   const existing = await prisma.project.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Project not found')
 
@@ -132,7 +134,7 @@ const createTaskSchema = z.object({
 type CreateTaskInput = z.input<typeof createTaskSchema>
 
 export async function createTask(input: CreateTaskInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('projects:write')
   const validated = createTaskSchema.parse(input)
 
   // Verify project belongs to org
@@ -152,7 +154,7 @@ export async function createTask(input: CreateTaskInput) {
 }
 
 export async function updateTaskStatus(id: string, status: string) {
-  const { userId } = await getOrganization()
+  const { userId } = await getOrganization('projects:write')
   const task = await prisma.projectTask.update({ where: { id }, data: { status } })
   revalidatePath('/dashboard/projects')
   return task

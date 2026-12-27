@@ -16,6 +16,7 @@ interface Bill {
   currencyCode?: string | null
   status: string
   vendor: { companyName: string; email: string }
+  purchaseOrder?: { id: string; poNumber: string; status: string } | null
 }
 
 export function BillsTable({ bills, currency = 'USD' }: { bills: Bill[], currency?: string }) {
@@ -76,7 +77,14 @@ export function BillsTable({ bills, currency = 'USD' }: { bills: Bill[], currenc
         <tbody className="divide-y divide-zinc-800">
           {bills.map((bill) => (
             <tr key={bill.id} className="hover:bg-zinc-800/30 transition-colors">
-              <td className="px-6 py-4"><span className="font-mono text-sm text-white">{bill.billNumber}</span></td>
+              <td className="px-6 py-4">
+                <span className="font-mono text-sm text-white">{bill.billNumber}</span>
+                {bill.purchaseOrder && (
+                  <p className="mt-0.5 font-mono text-[11px] text-blue-400">
+                    {bill.purchaseOrder.poNumber} ({bill.purchaseOrder.status})
+                  </p>
+                )}
+              </td>
               <td className="px-6 py-4">
                 <p className="text-sm font-medium text-white">{bill.vendor.companyName}</p>
                 <p className="text-xs text-zinc-500">{bill.vendor.email}</p>

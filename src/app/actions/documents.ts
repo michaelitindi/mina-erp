@@ -22,8 +22,10 @@ const createDocumentSchema = z.object({
 type CreateDocumentInput = z.input<typeof createDocumentSchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'documents:read' | 'documents:write' = 'documents:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('DOCUMENTS')
   return { userId, orgId }
 }
@@ -38,7 +40,7 @@ export async function getDocuments() {
 }
 
 export async function createDocument(input: CreateDocumentInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('documents:write')
   const validated = createDocumentSchema.parse(input)
 
   const document = await prisma.document.create({
@@ -55,7 +57,7 @@ export async function createDocument(input: CreateDocumentInput) {
 }
 
 export async function archiveDocument(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('documents:write')
   const existing = await prisma.document.findFirst({ where: { id, organizationId: orgId } })
   if (!existing) throw new Error('Document not found')
 
@@ -66,7 +68,7 @@ export async function archiveDocument(id: string) {
 }
 
 export async function deleteDocument(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('documents:write')
   const existing = await prisma.document.findFirst({ where: { id, organizationId: orgId } })
   if (!existing) throw new Error('Document not found')
 

@@ -65,6 +65,9 @@ export async function getBills() {
       vendor: {
         select: { companyName: true, email: true }
       },
+      purchaseOrder: {
+        select: { id: true, poNumber: true, status: true }
+      },
       _count: {
         select: { lineItems: true, payments: true }
       }

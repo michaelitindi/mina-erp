@@ -26,8 +26,10 @@ const createDeliverySchema = z.object({
 type CreateDeliveryInput = z.input<typeof createDeliverySchema>
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'sales:read' | 'sales:write' = 'sales:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('SALES')
   return { userId, orgId }
 }
@@ -56,7 +58,7 @@ export async function getDeliveries() {
 }
 
 export async function createDelivery(input: CreateDeliveryInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('sales:write')
   const validated = createDeliverySchema.parse(input)
   const deliveryNumber = await generateDeliveryNumber(orgId)
 
@@ -108,7 +110,7 @@ export async function createDelivery(input: CreateDeliveryInput) {
 }
 
 export async function updateDeliveryStatus(id: string, status: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('sales:write')
   const existing = await prisma.delivery.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Delivery not found')
 
@@ -219,7 +221,7 @@ export async function updateDeliveryStatus(id: string, status: string) {
 }
 
 export async function updateTracking(id: string, carrier: string, trackingNumber: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('sales:write')
   const existing = await prisma.delivery.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Delivery not found')
 
@@ -234,7 +236,7 @@ export async function updateTracking(id: string, carrier: string, trackingNumber
 }
 
 export async function deleteDelivery(id: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('sales:write')
   const existing = await prisma.delivery.findFirst({ where: { id, organizationId: orgId, deletedAt: null } })
   if (!existing) throw new Error('Delivery not found')
 
