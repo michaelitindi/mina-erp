@@ -19,6 +19,7 @@ const billLineItemSchema = z.object({
 
 const createBillSchema = z.object({
   vendorId: z.string().min(1),
+  purchaseOrderId: z.string().min(1).nullable().optional(),
   billDate: z.coerce.date(),
   dueDate: z.coerce.date(),
   currencyCode: z.string().length(3).optional(),
@@ -116,10 +117,26 @@ export async function createBill(input: CreateBillInput) {
     })
     if (!vendor) throw new Error('Vendor not found')
 
+    if (validated.purchaseOrderId) {
+      const po = await tx.purchaseOrder.findFirst({
+        where: {
+          id: validated.purchaseOrderId,
+          organizationId: orgId,
+          vendorId: validated.vendorId,
+          deletedAt: null,
+        },
+        select: { id: true },
+      })
+      if (!po) {
+        throw new Error('Linked purchase order not found for this vendor')
+      }
+    }
+
     const newBill = await tx.bill.create({
       data: {
         billNumber,
         vendorId: validated.vendorId,
+        purchaseOrderId: validated.purchaseOrderId || null,
         billDate: validated.billDate,
         dueDate: validated.dueDate,
         currencyCode,
@@ -168,7 +185,10 @@ export async function updateBillStatus(id: string, status: string, rejectionReas
 
   const existing = await prisma.bill.findFirst({
     where: { id, organizationId: orgId, deletedAt: null },
-    include: { vendor: { select: { companyName: true } } }
+    include: {
+      vendor: { select: { companyName: true } },
+      lineItems: true,
+    }
   })
 
   if (!existing) {
@@ -196,6 +216,72 @@ export async function updateBillStatus(id: string, status: string, rejectionReas
     }
 
     bill = await prisma.$transaction(async (tx) => {
+      if (status === 'APPROVED' && existing.purchaseOrderId) {
+        const po = await tx.purchaseOrder.findFirst({
+          where: {
+            id: existing.purchaseOrderId,
+            organizationId: orgId,
+            deletedAt: null,
+          },
+          include: {
+            goodsReceipts: {
+              where: { status: 'COMPLETED' },
+              include: { items: true },
+            },
+            bills: {
+              where: {
+                id: { not: existing.id },
+                deletedAt: null,
+                status: { in: ['APPROVED', 'PAID', 'OVERDUE'] },
+              },
+              include: { lineItems: true },
+            },
+          },
+        })
+
+        if (!po || po.vendorId !== existing.vendorId) {
+          throw new Error('Three-way match failed: linked purchase order not found for this vendor')
+        }
+        if (['DRAFT', 'PENDING_APPROVAL', 'REJECTED', 'CANCELLED'].includes(po.status)) {
+          throw new Error(`Three-way match failed: Purchase Order ${po.poNumber} is not approved/active (${po.status})`)
+        }
+        if (po.goodsReceipts.length === 0) {
+          throw new Error(`Three-way match failed: no completed goods receipt found for Purchase Order ${po.poNumber}`)
+        }
+
+        const totalAcceptedQty = po.goodsReceipts.reduce(
+          (sum, receipt) =>
+            receipt.items.reduce((itemSum, item) => itemSum.add(new Decimal(item.acceptedQty)), sum),
+          new Decimal(0)
+        )
+        const previouslyBilledQty = po.bills.reduce(
+          (sum, b) => b.lineItems.reduce((itemSum, li) => itemSum.add(new Decimal(li.quantity)), sum),
+          new Decimal(0)
+        )
+        const currentBillQty = (existing.lineItems || []).reduce(
+          (sum, li) => sum.add(new Decimal(li.quantity)),
+          new Decimal(0)
+        )
+        const totalBilledQty = previouslyBilledQty.add(currentBillQty)
+        if (totalBilledQty.greaterThan(totalAcceptedQty)) {
+          throw new Error(
+            `Three-way match failed: billed quantity (${totalBilledQty.toFixed(2)}) exceeds accepted goods receipt quantity (${totalAcceptedQty.toFixed(2)}) for Purchase Order ${po.poNumber}`
+          )
+        }
+
+        const previouslyBilledAmount = po.bills.reduce(
+          (sum, b) => sum.add(new Decimal(b.totalAmount)),
+          new Decimal(0)
+        )
+        const totalBilledAmount = previouslyBilledAmount.add(new Decimal(existing.totalAmount))
+        const maxAllowedAmount = new Decimal(po.totalAmount).add(new Decimal('0.01'))
+        if (totalBilledAmount.greaterThan(maxAllowedAmount)) {
+          throw new Error(
+            `Three-way match failed: total billed amount (${totalBilledAmount.toFixed(2)}) exceeds Purchase Order ${po.poNumber} total (${new Decimal(po.totalAmount).toFixed(2)})`
+          )
+        }
+      }
+
       const transitioned = await tx.bill.updateMany({
         where: { id, organizationId: orgId, status: 'PENDING_APPROVAL', deletedAt: null },
         data: {

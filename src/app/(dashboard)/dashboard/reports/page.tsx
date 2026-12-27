@@ -15,6 +15,7 @@ import {
   getTrialBalance,
   getAccountsReceivableAging,
   getAccountsPayableAging,
+  getCashFlowStatement,
 } from '@/app/actions/reports'
 import { checkPermission } from '@/lib/auth'
 import Link from 'next/link'
@@ -45,12 +46,13 @@ export default async function ReportsPage() {
   const now = new Date()
   const startOfYear = new Date(now.getFullYear(), 0, 1)
   
-  const [pnl, balanceSheet, trialBalance, arAging, apAging] = await Promise.all([
+  const [pnl, balanceSheet, trialBalance, arAging, apAging, cashFlow] = await Promise.all([
     getProfitAndLoss(startOfYear, now),
     getBalanceSheet(now),
     getTrialBalance(now),
     getAccountsReceivableAging(now),
     getAccountsPayableAging(now),
+    getCashFlowStatement(startOfYear, now),
   ])
 
   // Handle case where organization is not yet set up or ledger is empty
@@ -252,6 +254,53 @@ export default async function ReportsPage() {
           </div>
         </div>
       </div>
+
+      {/* Cash Flow Statement */}
+      {cashFlow && (
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/30 overflow-hidden shadow-xl">
+          <div className="border-b border-zinc-800 bg-zinc-900/50 p-6 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-lg bg-emerald-500/10"><DollarSign className="h-5 w-5 text-emerald-400" /></div>
+              <h2 className="text-lg font-bold text-white uppercase tracking-tight">Cash Flow Statement</h2>
+            </div>
+            <span className="text-xs font-black bg-zinc-800 text-zinc-400 px-2 py-1 rounded">YTD</span>
+          </div>
+          <div className="p-6 grid gap-4 md:grid-cols-6">
+            <div>
+              <p className="text-xs uppercase text-zinc-500">Opening Cash</p>
+              <p className="mt-1 font-mono text-lg font-bold text-zinc-200">{formatCurrency(cashFlow.openingCash, currency)}</p>
+            </div>
+            <div>
+              <p className="text-xs uppercase text-zinc-500">Operating</p>
+              <p className={`mt-1 font-mono text-lg font-bold ${cashFlow.operating >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                {formatCurrency(cashFlow.operating, currency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs uppercase text-zinc-500">Investing</p>
+              <p className={`mt-1 font-mono text-lg font-bold ${cashFlow.investing >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                {formatCurrency(cashFlow.investing, currency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs uppercase text-zinc-500">Financing</p>
+              <p className={`mt-1 font-mono text-lg font-bold ${cashFlow.financing >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                {formatCurrency(cashFlow.financing, currency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs uppercase text-zinc-500">Net Change</p>
+              <p className={`mt-1 font-mono text-lg font-bold ${cashFlow.netChange >= 0 ? 'text-blue-400' : 'text-red-400'}`}>
+                {formatCurrency(cashFlow.netChange, currency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs uppercase text-zinc-500">Closing Cash</p>
+              <p className="mt-1 font-mono text-lg font-bold text-white">{formatCurrency(cashFlow.closingCash, currency)}</p>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Trial Balance */}
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900/30 overflow-hidden shadow-xl">

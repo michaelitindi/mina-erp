@@ -43,8 +43,9 @@ model Organization {
   updatedAt   DateTime @updatedAt
 
   // Relations
-  auditLogs     AuditLog[]
-  accounts      Account[]
+  auditLogs         AuditLog[]
+  accountingPeriods AccountingPeriod[]
+  accounts          Account[]
   customers     Customer[]
   vendors       Vendor[]
   invoices      Invoice[]
@@ -111,6 +112,27 @@ model AuditLog {
 // ============================================
 // FINANCE & ACCOUNTING MODELS
 // ============================================
+
+// Accounting Periods (Fiscal Period Locking)
+model AccountingPeriod {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String    // e.g. "FY2026 Q1" or "2026-01"
+  startDate      DateTime
+  endDate        DateTime
+  status         String    @default("OPEN") // OPEN, CLOSED
+  closedBy       String?
+  closedAt       DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  createdBy      String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+  @@index([organizationId, status])
+  @@index([organizationId, startDate, endDate])
+}
 
 // Chart of Accounts
 model Account {
@@ -358,8 +380,9 @@ model Bill {
   id             String   @id @default(cuid())
   organizationId String
   billNumber     String
-  vendorId       String
-  billDate       DateTime
+  vendorId        String
+  purchaseOrderId String?
+  billDate        DateTime
   dueDate        DateTime
   currencyCode   String?
   exchangeRate   Decimal? @db.Decimal(20, 10)
@@ -379,9 +402,10 @@ model Bill {
   deletedAt      DateTime?
   deletedBy      String?
 
-  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  vendor       Vendor         @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  lineItems    BillLineItem[]
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  vendor        Vendor         @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  lineItems     BillLineItem[]
   payments     Payment[]      @relation("BillPayments")
   debitNotes   DebitNote[]
 
@@ -1259,6 +1283,7 @@ model PurchaseOrder {
   vendor        Vendor                @relation(fields: [vendorId], references: [id])
   lineItems     PurchaseOrderItem[]
   goodsReceipts GoodsReceipt[]
+  bills         Bill[]
 
   @@unique([organizationId, poNumber])
   @@index([organizationId])

@@ -558,3 +558,146 @@ export async function getAccountsPayableAging(asOfDate: Date = new Date()): Prom
     }))
   )
 }
+
+export type CashFlowStatement = {
+  startDate: string
+  endDate: string
+  openingCash: number
+  operating: number
+  investing: number
+  financing: number
+  netChange: number
+  closingCash: number
+}
+
+function isCashAccount(accountNumber: string): boolean {
+  return accountNumber.startsWith('10')
+}
+
+function classifyCashFlowCategory(
+  counterparts: Array<{ accountNumber: string; accountType: string }>
+): 'operating' | 'investing' | 'financing' {
+  for (const acc of counterparts) {
+    const num = parseInt(acc.accountNumber, 10)
+    if (!Number.isNaN(num) && num >= 1500 && num < 2000) {
+      return 'investing'
+    }
+  }
+  for (const acc of counterparts) {
+    const num = parseInt(acc.accountNumber, 10)
+    if (acc.accountType === 'EQUITY' || (!Number.isNaN(num) && num >= 2500 && num < 4000)) {
+      return 'financing'
+    }
+  }
+  return 'operating'
+}
+
+/**
+ * Generates a Cash Flow Statement (Operating, Investing, Financing) from posted GL transactions
+ */
+export async function getCashFlowStatement(
+  startDate: Date,
+  endDate: Date
+): Promise<CashFlowStatement | null> {
+  assertDateRange(startDate, endDate)
+  const orgResult = await getOrganization()
+  if (!orgResult) return null
+  const { orgId } = orgResult
+
+  const [openingCashAccounts, periodTransactions] = await Promise.all([
+    prisma.account.findMany({
+      where: {
+        organizationId: orgId,
+        accountNumber: { startsWith: '10' },
+      },
+      include: {
+        entries: {
+          where: {
+            transaction: {
+              organizationId: orgId,
+              transactionDate: { lt: startDate },
+              status: 'POSTED',
+              deletedAt: null,
+            },
+          },
+        },
+      },
+    }),
+    prisma.transaction.findMany({
+      where: {
+        organizationId: orgId,
+        transactionDate: { gte: startDate, lte: endDate },
+        status: 'POSTED',
+        deletedAt: null,
+        entries: {
+          some: {
+            account: {
+              accountNumber: { startsWith: '10' },
+            },
+          },
+        },
+      },
+      include: {
+        entries: {
+          include: {
+            account: {
+              select: { accountNumber: true, accountName: true, accountType: true },
+            },
+          },
+        },
+      },
+    }),
+  ])
+
+  let openingCash = new Decimal(0)
+  for (const acc of openingCashAccounts) {
+    for (const entry of acc.entries) {
+      openingCash = openingCash.add(new Decimal(entry.debit)).sub(new Decimal(entry.credit))
+    }
+  }
+
+  let operating = new Decimal(0)
+  let investing = new Decimal(0)
+  let financing = new Decimal(0)
+
+  for (const tx of periodTransactions) {
+    let netCash = new Decimal(0)
+    const counterparts: Array<{ accountNumber: string; accountType: string }> = []
+
+    for (const entry of tx.entries) {
+      if (isCashAccount(entry.account.accountNumber)) {
+        netCash = netCash.add(new Decimal(entry.debit)).sub(new Decimal(entry.credit))
+      } else {
+        counterparts.push({
+          accountNumber: entry.account.accountNumber,
+          accountType: entry.account.accountType,
+        })
+      }
+    }
+
+    if (netCash.isZero()) continue
+
+    const category = classifyCashFlowCategory(counterparts)
+    if (category === 'investing') {
+      investing = investing.add(netCash)
+    } else if (category === 'financing') {
+      financing = financing.add(netCash)
+    } else {
+      operating = operating.add(netCash)
+    }
+  }
+
+  const netChange = operating.add(investing).add(financing)
+  const closingCash = openingCash.add(netChange)
+
+  return serializeDecimal({
+    startDate: startDate.toISOString(),
+    endDate: endDate.toISOString(),
+    openingCash: Number(openingCash.toFixed(4)),
+    operating: Number(operating.toFixed(4)),
+    investing: Number(investing.toFixed(4)),
+    financing: Number(financing.toFixed(4)),
+    netChange: Number(netChange.toFixed(4)),
+    closingCash: Number(closingCash.toFixed(4)),
+  })
+}

@@ -5,6 +5,7 @@ import {
   getAccountsPayableAging,
   getAccountsReceivableAging,
   getBalanceSheet,
+  getCashFlowStatement,
   getProfitAndLoss,
   getTrialBalance,
 } from '@/app/actions/reports'
@@ -18,6 +19,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     organization: { findUnique: vi.fn() },
     account: { findMany: vi.fn() },
+    transaction: { findMany: vi.fn() },
     invoice: { findMany: vi.fn() },
     bill: { findMany: vi.fn() },
   },
@@ -263,6 +265,57 @@ describe('financial statements', () => {
         status: { in: ['APPROVED', 'OVERDUE'] },
         billDate: { lte: asOfDate },
       },
+    })
+  })
+
+  it('computes cash flow statement across operating, investing, and financing activities', async () => {
+    vi.mocked(prisma.account.findMany).mockResolvedValueOnce([
+      {
+        accountNumber: '1000',
+        entries: [{ debit: new Decimal('500'), credit: new Decimal('0') }],
+      },
+    ] as never)
+
+    vi.mocked(prisma.transaction.findMany).mockResolvedValueOnce([
+      // Operating inflow: customer payment +300
+      {
+        entries: [
+          { debit: new Decimal('300'), credit: new Decimal('0'), account: { accountNumber: '1000', accountType: 'ASSET' } },
+          { debit: new Decimal('0'), credit: new Decimal('300'), account: { accountNumber: '1200', accountType: 'ASSET' } },
+        ],
+      },
+      // Investing outflow: equipment purchase -120
+      {
+        entries: [
+          { debit: new Decimal('120'), credit: new Decimal('0'), account: { accountNumber: '1500', accountType: 'ASSET' } },
+          { debit: new Decimal('0'), credit: new Decimal('120'), account: { accountNumber: '1010', accountType: 'ASSET' } },
+        ],
+      },
+      // Financing inflow: owner equity +200
+      {
+        entries: [
+          { debit: new Decimal('200'), credit: new Decimal('0'), account: { accountNumber: '1010', accountType: 'ASSET' } },
+          { debit: new Decimal('0'), credit: new Decimal('200'), account: { accountNumber: '3000', accountType: 'EQUITY' } },
+        ],
+      },
+      // Internal cash transfer (should net to 0 and be ignored)
+      {
+        entries: [
+          { debit: new Decimal('50'), credit: new Decimal('0'), account: { accountNumber: '1010', accountType: 'ASSET' } },
+          { debit: new Decimal('0'), credit: new Decimal('50'), account: { accountNumber: '1000', accountType: 'ASSET' } },
+        ],
+      },
+    ] as never)
+
+    const cf = await getCashFlowStatement(new Date('2026-01-01'), new Date('2026-06-30'))
+
+    expect(cf).toMatchObject({
+      openingCash: 500,
+      operating: 300,
+      investing: -120,
+      financing: 200,
+      netChange: 380,
+      closingCash: 880,
     })
   })
 })

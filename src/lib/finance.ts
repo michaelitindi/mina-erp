@@ -51,6 +51,36 @@ export async function postToLedger(tx: Prisma.TransactionClient, input: PostToLe
     throw new Error(`Transaction is not balanced. Debits: ${totalDebit}, Credits: ${totalCredit}`)
   }
 
+  // Enforce accounting period lock if a closed period covers the transaction date
+  const accountingPeriodDelegate = (tx as unknown as {
+    accountingPeriod?: {
+      findFirst: (args: {
+        where: {
+          organizationId: string
+          status: string
+          startDate: { lte: Date }
+          endDate: { gte: Date }
+        }
+        select: { name: true }
+      }) => Promise<{ name: string } | null>
+    }
+  }).accountingPeriod
+
+  if (accountingPeriodDelegate?.findFirst) {
+    const closedPeriod = await accountingPeriodDelegate.findFirst({
+      where: {
+        organizationId,
+        status: 'CLOSED',
+        startDate: { lte: transactionDate },
+        endDate: { gte: transactionDate },
+      },
+      select: { name: true },
+    })
+    if (closedPeriod) {
+      throw new Error(`Accounting period "${closedPeriod.name}" is closed for posting`)
+    }
+  }
+
   const organization = await tx.organization.findUnique({
     where: { id: organizationId },
     select: { currency: true },

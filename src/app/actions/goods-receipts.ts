@@ -8,8 +8,10 @@ import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
 import { serializeDecimal } from '@/lib/utils'
 import { getOrgWithModuleCheck } from '@/lib/module-access'
+import { requirePermission } from '@/lib/auth'
 
-async function getOrganization() {
+async function getOrganization(permission: 'inventory:read' | 'inventory:write' = 'inventory:read') {
+  await requirePermission(permission)
   const { userId, orgId } = await getOrgWithModuleCheck('INVENTORY')
   return { userId, orgId }
 }
@@ -56,7 +58,7 @@ export async function getGoodsReceipts() {
 }
 
 export async function createGoodsReceipt(input: CreateReceiptInput) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('inventory:write')
   const validated = createReceiptSchema.parse(input)
   const receiptNumber = await generateReceiptNumber(orgId)
 
@@ -89,7 +91,7 @@ export async function createGoodsReceipt(input: CreateReceiptInput) {
 }
 
 export async function updateGoodsReceiptStatus(id: string, status: string) {
-  const { userId, orgId } = await getOrganization()
+  const { userId, orgId } = await getOrganization('inventory:write')
   const existing = await prisma.goodsReceipt.findFirst({
     where: { id, organizationId: orgId },
     include: { items: true }
