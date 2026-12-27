@@ -21,6 +21,9 @@ vi.mock('@/lib/prisma', () => {
         update: vi.fn(),
         findUnique: vi.fn(),
       },
+      warehouse: {
+        findFirst: vi.fn(),
+      },
       stockLevel: {
         findUnique: vi.fn(),
         upsert: vi.fn(),
@@ -62,7 +65,7 @@ describe('Manufacturing Actions', () => {
       await expect(updateWorkOrderStatus('invalid-id', 'IN_PROGRESS')).rejects.toThrow('Work order not found')
     })
 
-    it('should throw an error if transitioning to IN_PROGRESS without warehouseId', async () => {
+    it('should throw an error if transitioning to IN_PROGRESS without warehouseId and no default warehouse', async () => {
       const mockWO = {
         id: 'wo-id',
         workOrderNumber: 'WO-000001',
@@ -79,8 +82,9 @@ describe('Manufacturing Actions', () => {
       }
 
       vi.mocked(prisma.workOrder.findFirst).mockResolvedValueOnce(mockWO as any)
+      vi.mocked(prisma.warehouse.findFirst).mockResolvedValueOnce(null)
       await expect(updateWorkOrderStatus('wo-id', 'IN_PROGRESS')).rejects.toThrow(
-        'A warehouse must be assigned to the work order before starting or completing production'
+        'A warehouse must be registered before production can be started or completed'
       )
     })
 
