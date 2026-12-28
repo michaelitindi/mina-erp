@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import Link from 'next/link'
-import { Shield, CreditCard, Settings, Building2, Users, Bell, Cpu } from 'lucide-react'
+import { Shield, CreditCard, Settings, Building2, Users, Bell, Cpu, KeyRound } from 'lucide-react'
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
 
@@ -46,6 +46,13 @@ export default async function SettingsPage() {
           href: '/dashboard/settings/ai',
           icon: Cpu,
           color: 'text-blue-400 bg-blue-400/10'
+        },
+        {
+          name: 'API Keys',
+          description: 'Manage scoped REST API keys for /api/v1 integrations',
+          href: '/dashboard/settings/api-keys',
+          icon: KeyRound,
+          color: 'text-emerald-400 bg-emerald-400/10'
         },
       ]
     },

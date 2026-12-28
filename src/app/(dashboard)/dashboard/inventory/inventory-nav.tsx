@@ -1,11 +1,12 @@
 'use client'
 
 import { ModuleNav } from '@/components/shared/module-nav'
-import { Package, Warehouse, AlertTriangle } from 'lucide-react'
+import { Package, Warehouse, AlertTriangle, Layers } from 'lucide-react'
 
 const inventoryNavItems = [
   { name: 'Products', href: '/dashboard/inventory/products', icon: Package },
   { name: 'Warehouses', href: '/dashboard/inventory/warehouses', icon: Warehouse },
+  { name: 'Lots & Expiry', href: '/dashboard/inventory/lots', icon: Layers },
   { name: 'Reorder Alerts', href: '/dashboard/inventory/alerts', icon: AlertTriangle },
 ]
 
