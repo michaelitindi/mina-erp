@@ -469,3 +469,55 @@ export async function sendFeedbackStatusChange(data: FeedbackStatusChangeData) {
   }
 }
 
+interface OverdueInvoiceReminderData {
+  invoiceNumber: string
+  organizationName: string
+  customerName: string
+  customerEmail: string
+  balanceDue: number
+  currency: string
+  dueDate: Date
+}
+
+export async function sendOverdueInvoiceReminder(data: OverdueInvoiceReminderData) {
+  if (!process.env.RESEND_API_KEY) {
+    return { success: false, error: 'Email service not configured' }
+  }
+
+  const dueDateStr = new Date(data.dueDate).toLocaleDateString()
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 24px; background: #f3f4f6;">
+      <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 10px; padding: 32px; border: 1px solid #e5e7eb;">
+        <h2 style="margin: 0 0 12px; color: #111827;">Payment Reminder: Invoice ${data.invoiceNumber}</h2>
+        <p style="color: #4b5563; line-height: 1.5;">
+          Hi ${data.customerName},
+        </p>
+        <p style="color: #4b5563; line-height: 1.5;">
+          This is a friendly reminder from <strong>${data.organizationName}</strong> that invoice
+          <strong>${data.invoiceNumber}</strong> was due on <strong>${dueDateStr}</strong> with an outstanding balance of
+          <strong>${data.currency} ${data.balanceDue.toFixed(2)}</strong>.
+        </p>
+        <p style="color: #6b7280; font-size: 13px; margin-top: 24px;">
+          If you have already submitted payment, please disregard this message.
+        </p>
+      </div>
+    </body>
+    </html>
+  `
+
+  try {
+    const result = await resend.emails.send({
+      from: FROM_EMAIL,
+      to: data.customerEmail,
+      subject: `Overdue Invoice Reminder: ${data.invoiceNumber} (${data.currency} ${data.balanceDue.toFixed(2)})`,
+      html,
+    })
+    return { success: true, id: result.data?.id }
+  } catch (error) {
+    console.error('Failed to send overdue invoice reminder:', error)
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' }
+  }
+}
+

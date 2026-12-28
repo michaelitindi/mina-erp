@@ -49,8 +49,9 @@ model Organization {
   accounts           Account[]
   customers     Customer[]
   vendors       Vendor[]
-  invoices      Invoice[]
-  bills         Bill[]
+  invoices          Invoice[]
+  recurringInvoices RecurringInvoice[]
+  bills             Bill[]
   payments      Payment[]
   employees     Employee[]
   contacts      Contact[]
@@ -270,8 +271,9 @@ model Customer {
   deletedBy      String?
 
   organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  invoices     Invoice[]
-  contacts     Contact[]
+  invoices          Invoice[]
+  recurringInvoices RecurringInvoice[]
+  contacts          Contact[]
   opportunities Opportunity[]
   activities   Activity[]
   salesOrders  SalesOrder[]
@@ -363,6 +365,32 @@ model Invoice {
   @@index([status])
   @@index([dueDate])
   @@index([deletedAt])
+}
+
+// Recurring Invoices (Automated Billing Schedules)
+model RecurringInvoice {
+  id             String    @id @default(cuid())
+  organizationId String
+  customerId     String
+  title          String
+  frequency      String    // WEEKLY, MONTHLY, QUARTERLY, ANNUAL
+  currencyCode   String?
+  exchangeRate   Decimal?  @db.Decimal(20, 10)
+  dueDays        Int       @default(30)
+  lineItemsJson  Json      // [{ description, quantity, unitPrice, taxRate }]
+  notes          String?
+  status         String    @default("ACTIVE") // ACTIVE, PAUSED, CANCELLED
+  nextRunDate    DateTime
+  lastRunDate    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  createdBy      String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@index([status, nextRunDate])
 }
 
 // Credit Note - Formal reversal of an Invoice
