@@ -44,6 +44,7 @@ model Organization {
 
   // Relations
   auditLogs          AuditLog[]
+  apiKeys            ApiKey[]
   accountingPeriods  AccountingPeriod[]
   bankStatementLines BankStatementLine[]
   accounts           Account[]
@@ -110,6 +111,25 @@ model AuditLog {
   @@index([userId])
   @@index([timestamp])
   @@index([entityType, entityId])
+}
+
+// External REST API Keys (SHA-256 hashed, org-scoped)
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  keyPrefix      String
+  keyHash        String    @unique
+  scopes         String[]  @default(["read:customers", "read:products", "read:invoices", "read:orders"])
+  isActive       Boolean   @default(true)
+  lastUsedAt     DateTime?
+  expiresAt      DateTime?
+  createdAt      DateTime  @default(now())
+  createdBy      String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isActive])
 }
 
 // ============================================
