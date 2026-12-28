@@ -30,7 +30,18 @@ vi.mock('@/lib/prisma', () => {
       stockMovement: {
         count: vi.fn(),
         create: vi.fn(),
-      }
+      },
+      accountingPeriod: {
+        findFirst: vi.fn(),
+      },
+      account: {
+        findMany: vi.fn(),
+        createMany: vi.fn(),
+        update: vi.fn(),
+      },
+      transaction: {
+        create: vi.fn(),
+      },
     }
   }
 })
@@ -54,8 +65,17 @@ describe('POS & Inventory Stock Integration', () => {
     // Mock module check defaults
     prisma.organization.findUnique = vi.fn().mockResolvedValue({
       id: 'db-org-id',
+      currency: 'USD',
       enabledModules: ['POS'],
     })
+    vi.mocked(prisma.accountingPeriod.findFirst).mockResolvedValue(null)
+    vi.mocked(prisma.account.findMany).mockResolvedValue([
+      { id: 'acc-1000', accountNumber: '1000' },
+      { id: 'acc-4000', accountNumber: '4000' },
+      { id: 'acc-2100', accountNumber: '2100' },
+    ] as never)
+    vi.mocked(prisma.transaction.create).mockResolvedValue({ id: 'tx-pos-1' } as never)
+    vi.mocked(prisma.account.update).mockResolvedValue({} as never)
 
     // Mock $transaction to run callback immediately
     prisma.$transaction = vi.fn().mockImplementation(async (callback) => {

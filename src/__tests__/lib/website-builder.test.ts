@@ -52,6 +52,10 @@ vi.mock('next/headers', () => ({
   }))
 }))
 
+vi.mock('@/lib/audit', () => ({
+  logAudit: vi.fn().mockResolvedValue(undefined),
+}))
+
 describe('Website Builder Server Actions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
