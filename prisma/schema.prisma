@@ -62,8 +62,9 @@ model Organization {
   returns       Return[]
   products      Product[]
   warehouses    Warehouse[]
-  stockLevels   StockLevel[]
+  stockLevels    StockLevel[]
   stockMovements StockMovement[]
+  stockLots      StockLot[]
   purchaseOrders PurchaseOrder[]
   goodsReceipts  GoodsReceipt[]
   leaveRequests  LeaveRequest[]
@@ -1175,9 +1176,10 @@ model Product {
   deletedBy      String?
 
   organization  Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  stockLevels   StockLevel[]
-  stockMovements StockMovement[]
-  posSaleItems  POSSaleItem[]
+  stockLevels     StockLevel[]
+  stockMovements  StockMovement[]
+  stockLots       StockLot[]
+  posSaleItems    POSSaleItem[]
   salesOrderItems SalesOrderItem[]
   deliveryItems DeliveryItem[]
 
@@ -1211,6 +1213,7 @@ model Warehouse {
 
   organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   stockLevels    StockLevel[]
+  stockLots      StockLot[]
   stockMovementsFrom StockMovement[] @relation("FromWarehouse")
   stockMovementsTo   StockMovement[] @relation("ToWarehouse")
   goodsReceipts  GoodsReceipt[]
@@ -1251,7 +1254,11 @@ model StockMovement {
   productId      String
   type           String   // IN, OUT, TRANSFER, ADJUSTMENT
   reason         String?  // PURCHASE, SALE, RETURN, DAMAGE, TRANSFER, COUNT_ADJUSTMENT
-  quantity       Decimal  @db.Decimal(15, 2)
+  quantity        Decimal   @db.Decimal(15, 2)
+  unitCost        Decimal?  @db.Decimal(20, 4)
+  totalCost       Decimal?  @db.Decimal(20, 4)
+  lotNumber       String?
+  expiryDate      DateTime?
   fromWarehouseId String?
   toWarehouseId   String?
   referenceType  String?  // SALES_ORDER, PURCHASE_ORDER, RETURN, etc.
@@ -1271,6 +1278,28 @@ model StockMovement {
   @@index([productId])
   @@index([type])
   @@index([movementDate])
+}
+
+// Stock Lot - Batch/Lot and expiry date tracking per product & warehouse
+model StockLot {
+  id             String    @id @default(cuid())
+  organizationId String
+  productId      String
+  warehouseId    String
+  lotNumber      String
+  expiryDate     DateTime?
+  quantity       Decimal   @default(0) @db.Decimal(15, 2)
+  unitCost       Decimal   @default(0) @db.Decimal(20, 4)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  product      Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  warehouse    Warehouse    @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, productId, warehouseId, lotNumber])
+  @@index([organizationId, expiryDate])
+  @@index([productId])
 }
 
 // ============================================
@@ -1371,8 +1400,11 @@ model GoodsReceiptItem {
   description    String
   orderedQty     Decimal @db.Decimal(15, 2)
   receivedQty    Decimal @db.Decimal(15, 2)
-  acceptedQty    Decimal @db.Decimal(15, 2)
-  rejectedQty    Decimal @default(0) @db.Decimal(15, 2)
+  acceptedQty    Decimal   @db.Decimal(15, 2)
+  rejectedQty    Decimal   @default(0) @db.Decimal(15, 2)
+  unitCost       Decimal?  @db.Decimal(20, 4)
+  lotNumber      String?
+  expiryDate     DateTime?
   notes          String?
 
   goodsReceipt GoodsReceipt @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)

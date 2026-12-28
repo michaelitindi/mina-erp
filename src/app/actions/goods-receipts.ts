@@ -7,6 +7,7 @@ import { logAudit } from '@/lib/audit'
 import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
 import { serializeDecimal } from '@/lib/utils'
+import { calculateCogs, calculateWeightedAverageCost } from '@/lib/inventory-costing'
 import { getOrgWithModuleCheck } from '@/lib/module-access'
 import { requirePermission } from '@/lib/auth'
 
@@ -38,6 +39,9 @@ const createReceiptSchema = z.object({
     receivedQty: z.number().nonnegative(),
     acceptedQty: z.number().nonnegative(),
     rejectedQty: z.number().nonnegative().default(0),
+    unitCost: z.number().nonnegative().nullable().optional(),
+    lotNumber: z.string().trim().max(64).nullable().optional(),
+    expiryDate: z.coerce.date().nullable().optional(),
     notes: z.string().nullable().optional(),
   })).min(1)
 })
@@ -78,6 +82,9 @@ export async function createGoodsReceipt(input: CreateReceiptInput) {
           receivedQty: new Decimal(item.receivedQty),
           acceptedQty: new Decimal(item.acceptedQty),
           rejectedQty: new Decimal(item.rejectedQty),
+          unitCost: item.unitCost !== undefined && item.unitCost !== null ? new Decimal(item.unitCost) : null,
+          lotNumber: item.lotNumber || null,
+          expiryDate: item.expiryDate || null,
           notes: item.notes,
         }))
       }
@@ -111,11 +118,40 @@ export async function updateGoodsReceiptStatus(id: string, status: string) {
       })
       let lastNum = lastMovement ? (parseInt(lastMovement.movementNumber.replace('SM-', '')) || 0) : 0
 
-      // Increment stock for accepted quantities
+      // Increment stock for accepted quantities (with Weighted Average Costing & Lot tracking)
       for (const item of existing.items) {
         if (item.productId && Number(item.acceptedQty) > 0) {
           lastNum++
           const movementNumber = `SM-${String(lastNum).padStart(6, '0')}`
+          const unitCost = item.unitCost ? new Decimal(item.unitCost) : null
+          const totalCost = unitCost ? calculateCogs(item.acceptedQty, unitCost) : null
+
+          // Update Weighted Average Cost on Product when unitCost is provided
+          if (unitCost && tx.product?.findUnique && tx.product?.update && tx.stockLevel?.aggregate) {
+            const [product, stockAgg] = await Promise.all([
+              tx.product.findUnique({
+                where: { id: item.productId },
+                select: { costPrice: true },
+              }),
+              tx.stockLevel.aggregate({
+                where: { organizationId: orgId, productId: item.productId },
+                _sum: { quantity: true },
+              }),
+            ])
+            if (product) {
+              const currentQty = stockAgg._sum.quantity || new Decimal(0)
+              const newAvgCost = calculateWeightedAverageCost(
+                currentQty,
+                product.costPrice,
+                item.acceptedQty,
+                unitCost
+              )
+              await tx.product.update({
+                where: { id: item.productId },
+                data: { costPrice: newAvgCost, updatedBy: userId },
+              })
+            }
+          }
 
           // 1. Create StockMovement IN
           await tx.stockMovement.create({
@@ -126,6 +162,9 @@ export async function updateGoodsReceiptStatus(id: string, status: string) {
               type: 'IN',
               reason: 'PURCHASE',
               quantity: item.acceptedQty,
+              ...(unitCost ? { unitCost, totalCost } : {}),
+              ...(item.lotNumber ? { lotNumber: item.lotNumber } : {}),
+              ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
               toWarehouseId: existing.warehouseId,
               referenceType: 'GOODS_RECEIPT',
               referenceId: existing.id,
@@ -154,6 +193,34 @@ export async function updateGoodsReceiptStatus(id: string, status: string) {
               availableQty: { increment: item.acceptedQty }
             }
           })
+
+          // 3. Upsert StockLot when a lot/batch number is provided
+          if (item.lotNumber && tx.stockLot?.upsert) {
+            await tx.stockLot.upsert({
+              where: {
+                organizationId_productId_warehouseId_lotNumber: {
+                  organizationId: orgId,
+                  productId: item.productId,
+                  warehouseId: existing.warehouseId,
+                  lotNumber: item.lotNumber,
+                },
+              },
+              create: {
+                organizationId: orgId,
+                productId: item.productId,
+                warehouseId: existing.warehouseId,
+                lotNumber: item.lotNumber,
+                expiryDate: item.expiryDate || null,
+                quantity: item.acceptedQty,
+                unitCost: unitCost || new Decimal(0),
+              },
+              update: {
+                quantity: { increment: item.acceptedQty },
+                ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
+                ...(unitCost ? { unitCost } : {}),
+              },
+            })
+          }
         }
       }
 

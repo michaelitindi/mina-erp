@@ -7,6 +7,8 @@ import { logAudit } from '@/lib/audit'
 import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
 import { serializeDecimal } from '@/lib/utils'
+import { calculateCogs } from '@/lib/inventory-costing'
+import { postToLedger } from '@/lib/finance'
 
 const createDeliverySchema = z.object({
   salesOrderId: z.string().min(1),
@@ -142,6 +144,8 @@ export async function updateDeliveryStatus(id: string, status: string) {
       })
       let lastNum = lastMovement ? (parseInt(lastMovement.movementNumber.replace('SM-', '')) || 0) : 0
 
+      let totalCogs = new Decimal(0)
+
       for (const item of deliveryWithItems.items) {
         if (item.productId) {
           const qty = Number(item.quantity)
@@ -159,6 +163,21 @@ export async function updateDeliveryStatus(id: string, status: string) {
           const available = currentStock ? Number(currentStock.quantity) : 0
           if (available < qty) {
             throw new Error(`Insufficient stock for product "${item.description}". Required: ${qty}, Available: ${available}`)
+          }
+
+          // Resolve weighted-average unit cost for COGS tracking
+          let unitCost: Decimal | null = null
+          let lineCogs: Decimal | null = null
+          if (tx.product?.findUnique) {
+            const prod = await tx.product.findUnique({
+              where: { id: item.productId },
+              select: { costPrice: true },
+            })
+            if (prod?.costPrice && new Decimal(prod.costPrice).greaterThan(0)) {
+              unitCost = new Decimal(prod.costPrice)
+              lineCogs = calculateCogs(qty, unitCost)
+              totalCogs = totalCogs.add(lineCogs)
+            }
           }
 
           // Generate movement number
@@ -188,6 +207,7 @@ export async function updateDeliveryStatus(id: string, status: string) {
               type: 'OUT',
               reason: 'SALE',
               quantity: new Decimal(-qty),
+              ...(unitCost ? { unitCost, totalCost: lineCogs } : {}),
               fromWarehouseId: warehouse.id,
               referenceType: 'DELIVERY',
               referenceId: id,
@@ -196,6 +216,25 @@ export async function updateDeliveryStatus(id: string, status: string) {
             }
           })
         }
+      }
+
+      // Post COGS to General Ledger (DR 5000 COGS, CR 1300 Inventory Asset)
+      if (
+        totalCogs.greaterThan(0) &&
+        typeof tx.account?.findMany === 'function' &&
+        typeof tx.transaction?.create === 'function'
+      ) {
+        await postToLedger(tx, {
+          organizationId: orgId,
+          transactionDate: new Date(),
+          description: `COGS for Delivery ${existing.deliveryNumber}`,
+          referenceNumber: `COGS-${existing.deliveryNumber}`,
+          userId,
+          entries: [
+            { accountNumber: '5000', debit: totalCogs, description: 'Cost of Goods Sold' },
+            { accountNumber: '1300', credit: totalCogs, description: 'Inventory Asset' },
+          ],
+        })
       }
 
       // Update Sales Order
