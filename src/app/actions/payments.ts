@@ -112,6 +112,20 @@ export async function createPayment(input: CreatePaymentInput) {
     }
     const exchangeRate = resolveExchangeRate(currencyCode, baseCurrency, validated.exchangeRate)
     const amount = roundCurrencyAmount(new Decimal(validated.amount), currencyCode)
+
+    if (invoice) {
+      const remaining = new Decimal(invoice.totalAmount).sub(new Decimal(invoice.paidAmount))
+      if (amount.greaterThan(remaining.add(new Decimal('0.01')))) {
+        throw new Error(`Payment amount (${amount.toFixed(2)}) exceeds remaining invoice balance (${remaining.toFixed(2)})`)
+      }
+    }
+    if (bill) {
+      const remaining = new Decimal(bill.totalAmount).sub(new Decimal(bill.paidAmount))
+      if (amount.greaterThan(remaining.add(new Decimal('0.01')))) {
+        throw new Error(`Payment amount (${amount.toFixed(2)}) exceeds remaining bill balance (${remaining.toFixed(2)})`)
+      }
+    }
+
     const newPayment = await tx.payment.create({
       data: {
         paymentNumber,

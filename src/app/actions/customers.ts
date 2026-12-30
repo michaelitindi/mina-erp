@@ -48,7 +48,7 @@ export async function getCustomers(page: number = 1, limit: number = 50) {
       take,
       include: {
         _count: {
-          select: { invoices: true }
+          select: { invoices: { where: { deletedAt: null } } }
         }
       }
     }),

@@ -7,6 +7,7 @@ import { logAudit } from '@/lib/audit'
 import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
 import { postToLedger } from '@/lib/finance'
+import { serializeDecimal } from '@/lib/utils'
 
 const createAssetSchema = z.object({
   name: z.string().min(1),
@@ -48,11 +49,12 @@ async function generateAssetNumber(orgId: string): Promise<string> {
 
 export async function getAssets() {
   const { orgId } = await getOrganization()
-  return prisma.asset.findMany({
+  const assets = await prisma.asset.findMany({
     where: { organizationId: orgId, deletedAt: null },
     orderBy: { createdAt: 'desc' },
     include: { _count: { select: { maintenanceRecords: true } } }
   })
+  return serializeDecimal(assets)
 }
 
 export async function createAsset(input: CreateAssetInput) {

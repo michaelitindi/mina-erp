@@ -10,17 +10,20 @@ interface Product {
   id: string
   name: string
   slug: string
-  price: number | { toNumber: () => number }
-  compareAtPrice: number | { toNumber: () => number } | null
+  price: number | string | { toNumber?: () => number }
+  compareAtPrice: number | string | { toNumber?: () => number } | null
   isActive: boolean
   isFeatured: boolean
   stockQuantity: number
   store?: { name: string }
 }
 
-const getPrice = (p: number | { toNumber: () => number } | null): number => {
-  if (!p) return 0
-  return typeof p === 'number' ? p : p?.toNumber?.() || 0
+const getPrice = (p: number | string | { toNumber?: () => number } | null): number => {
+  if (p === null || p === undefined) return 0
+  if (typeof p === 'number') return Number.isFinite(p) ? p : 0
+  if (typeof p === 'string') return Number(p) || 0
+  if (typeof p === 'object' && typeof p.toNumber === 'function') return p.toNumber()
+  return Number(p) || 0
 }
 
 export function CreateProductButton({ stores }: { stores: Store[] }) {

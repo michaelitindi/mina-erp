@@ -149,13 +149,29 @@ export async function createTask(input: CreateTaskInput) {
     }
   })
 
+  await recalculateProjectProgress(validated.projectId, userId)
   revalidatePath('/dashboard/projects')
+  revalidatePath(`/dashboard/projects/${validated.projectId}`)
   return task
+}
+
+async function recalculateProjectProgress(projectId: string, userId: string) {
+  const [total, completed] = await Promise.all([
+    prisma.projectTask.count({ where: { projectId } }),
+    prisma.projectTask.count({ where: { projectId, status: { in: ['DONE', 'COMPLETED'] } } }),
+  ])
+  const progress = total > 0 ? Math.round((completed / total) * 100) : 0
+  await prisma.project.update({
+    where: { id: projectId },
+    data: { progress, updatedBy: userId },
+  })
 }
 
 export async function updateTaskStatus(id: string, status: string) {
   const { userId } = await getOrganization('projects:write')
   const task = await prisma.projectTask.update({ where: { id }, data: { status } })
+  await recalculateProjectProgress(task.projectId, userId)
   revalidatePath('/dashboard/projects')
+  revalidatePath(`/dashboard/projects/${task.projectId}`)
   return task
 }

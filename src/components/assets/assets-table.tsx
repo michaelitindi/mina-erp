@@ -11,14 +11,19 @@ interface Asset {
   name: string
   category: string
   location: string | null
-  purchasePrice: number | { toNumber: () => number }
-  currentValue: number | { toNumber: () => number }
+  purchasePrice: number | string | { toNumber?: () => number }
+  currentValue: number | string | { toNumber?: () => number }
   status: string
   purchaseDate: Date
   _count?: { maintenanceRecords: number }
 }
 
-const getAmount = (amt: number | { toNumber: () => number }): number => typeof amt === 'number' ? amt : amt?.toNumber?.() || 0
+const getAmount = (amt: number | string | { toNumber?: () => number }): number => {
+  if (typeof amt === 'number') return Number.isFinite(amt) ? amt : 0
+  if (typeof amt === 'string') return Number(amt) || 0
+  if (amt && typeof amt.toNumber === 'function') return amt.toNumber()
+  return Number(amt) || 0
+}
 
 export function AssetsTable({ assets }: { assets: Asset[] }) {
   const [processingId, setProcessingId] = useState<string | null>(null)

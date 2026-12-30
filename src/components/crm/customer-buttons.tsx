@@ -24,6 +24,7 @@ export function CreateCustomerButton() {
         contactPerson: formData.get('contactPerson') as string || null,
         email: formData.get('email') as string,
         phone: formData.get('phone') as string || null,
+        pinNumber: formData.get('pinNumber') as string || null,
         address: formData.get('address') as string || null,
         city: formData.get('city') as string || null,
         country: formData.get('country') as string || null,

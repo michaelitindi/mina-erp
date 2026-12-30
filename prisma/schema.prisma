@@ -45,6 +45,7 @@ model Organization {
   // Relations
   auditLogs          AuditLog[]
   apiKeys            ApiKey[]
+  webhookEndpoints   WebhookEndpoint[]
   accountingPeriods  AccountingPeriod[]
   bankStatementLines BankStatementLine[]
   accounts           Account[]
@@ -126,6 +127,27 @@ model ApiKey {
   expiresAt      DateTime?
   createdAt      DateTime  @default(now())
   createdBy      String
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isActive])
+}
+
+// Outbound Webhook Endpoints (HMAC-SHA256 signed event delivery)
+model WebhookEndpoint {
+  id              String    @id @default(cuid())
+  organizationId  String
+  name            String
+  url             String
+  secret          String
+  events          String[]
+  isActive        Boolean   @default(true)
+  lastTriggeredAt DateTime?
+  lastStatusCode  Int?
+  failureCount    Int       @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  createdBy       String
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
@@ -1023,6 +1045,8 @@ model SalesOrder {
   organizationId  String
   orderNumber     String
   customerId      String
+  warehouseId     String?
+  stockReserved   Boolean  @default(false)
   orderDate       DateTime @default(now())
   expectedDeliveryDate DateTime?
   status          String   @default("DRAFT") // DRAFT, CONFIRMED, PROCESSING, SHIPPED, DELIVERED, CANCELLED
@@ -1049,6 +1073,7 @@ model SalesOrder {
 
   organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   customer     Customer          @relation(fields: [customerId], references: [id])
+  warehouse    Warehouse?        @relation(fields: [warehouseId], references: [id])
   lineItems    SalesOrderItem[]
   deliveries   Delivery[]
   returns      Return[]
@@ -1265,6 +1290,7 @@ model Warehouse {
   stockMovementsFrom StockMovement[] @relation("FromWarehouse")
   stockMovementsTo   StockMovement[] @relation("ToWarehouse")
   goodsReceipts  GoodsReceipt[]
+  salesOrders    SalesOrder[]
 
   @@unique([organizationId, code])
   @@index([organizationId])

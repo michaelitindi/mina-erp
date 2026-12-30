@@ -8,12 +8,17 @@ interface Product {
   id: string
   name: string
   slug: string
-  price: number | { toNumber?: () => number }
+  price: number | string | { toNumber?: () => number }
   stockQuantity: number
   stockTracking?: boolean
 }
 
-const getPrice = (p: number | { toNumber?: () => number }): number => typeof p === 'number' ? p : p?.toNumber?.() || 0
+const getPrice = (p: number | string | { toNumber?: () => number }): number => {
+  if (typeof p === 'number') return Number.isFinite(p) ? p : 0
+  if (typeof p === 'string') return Number(p) || 0
+  if (p && typeof p.toNumber === 'function') return p.toNumber()
+  return Number(p) || 0
+}
 
 // Simple localStorage cart
 function getCart(): { productId: string; name: string; price: number; quantity: number; slug: string }[] {

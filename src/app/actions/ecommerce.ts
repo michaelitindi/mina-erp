@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma'
 import { logAudit } from '@/lib/audit'
 import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
+import { serializeDecimal } from '@/lib/utils'
 
 import { getOrgWithModuleCheck } from '@/lib/module-access'
 
@@ -155,11 +156,12 @@ export async function getOnlineProducts(storeId?: string) {
   const stores = await prisma.onlineStore.findMany({ where: { organizationId: orgId }, select: { id: true } })
   const storeIds = stores.map(s => s.id)
 
-  return prisma.onlineProduct.findMany({
+  const products = await prisma.onlineProduct.findMany({
     where: { storeId: storeId ? storeId : { in: storeIds } },
     orderBy: { createdAt: 'desc' },
     include: { store: { select: { name: true } }, category: { select: { name: true } } }
   })
+  return serializeDecimal(products)
 }
 
 export async function createOnlineProduct(input: CreateOnlineProductInput) {

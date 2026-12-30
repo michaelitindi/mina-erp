@@ -166,22 +166,7 @@ export async function processInvoiceCreation(
       }
     })
 
-    // Post to General Ledger
-    await postToLedger(tx, {
-      organizationId: orgId,
-      transactionDate: validatedInput.invoiceDate,
-      description: `Invoice ${invoiceNumber} - ${newInvoice.customer.companyName}`,
-      referenceNumber: invoiceNumber,
-      userId,
-      currencyCode,
-      exchangeRate,
-      entries: [
-        { accountNumber: '1100', debit: totalAmount, description: 'Accounts Receivable' },
-        { accountNumber: '4000', credit: subtotal, description: 'Sales Revenue' },
-        ...(taxAmount.greaterThan(0) ? [{ accountNumber: '2100', credit: taxAmount, description: 'Tax Payable (Accrued)' }] : [])
-      ]
-    })
-
+    // Draft invoices do not post to General Ledger until marked SENT (standard accrual accounting)
     return newInvoice
   })
 
@@ -215,14 +200,60 @@ export async function updateInvoiceStatus(id: string, status: string) {
   await requirePermission('finance:write')
 
   const existing = await prisma.invoice.findFirst({
-    where: { id, organizationId: orgId, deletedAt: null }
+    where: { id, organizationId: orgId, deletedAt: null },
+    include: { customer: { select: { companyName: true } } },
   })
 
   if (!existing) throw new Error('Invoice not found')
 
-  const invoice = await prisma.invoice.update({
-    where: { id },
-    data: { status, updatedBy: userId }
+  const invoice = await prisma.$transaction(async (tx) => {
+    const updated = await tx.invoice.update({
+      where: { id },
+      data: { status, updatedBy: userId }
+    })
+
+    // Post revenue to General Ledger once invoice is SENT (or PAID directly from DRAFT)
+    if (status === 'SENT' || (status === 'PAID' && existing.status === 'DRAFT')) {
+      const existingPosting = await tx.transaction.findFirst({
+        where: {
+          organizationId: orgId,
+          referenceNumber: existing.invoiceNumber,
+          status: 'POSTED',
+          deletedAt: null,
+        },
+        select: { id: true },
+      })
+
+      if (!existingPosting) {
+        const organization = await tx.organization.findUnique({
+          where: { id: orgId },
+          select: { currency: true },
+        })
+        if (!organization) throw new Error('Organization not found')
+        const baseCurrency = normalizeCurrencyCode(organization.currency)
+        const currencyCode = normalizeCurrencyCode(existing.currencyCode || baseCurrency)
+        const exchangeRate = existing.exchangeRate || 1
+
+        await postToLedger(tx, {
+          organizationId: orgId,
+          transactionDate: existing.invoiceDate,
+          description: `Invoice ${existing.invoiceNumber} - ${existing.customer.companyName}`,
+          referenceNumber: existing.invoiceNumber,
+          userId,
+          currencyCode,
+          exchangeRate,
+          entries: [
+            { accountNumber: '1100', debit: existing.totalAmount, description: 'Accounts Receivable' },
+            { accountNumber: '4000', credit: existing.subtotal, description: 'Sales Revenue' },
+            ...(new Decimal(existing.taxAmount).greaterThan(0)
+              ? [{ accountNumber: '2100', credit: existing.taxAmount, description: 'Tax Payable (Accrued)' }]
+              : []),
+          ],
+        })
+      }
+    }
+
+    return updated
   })
 
   await logAudit({
@@ -236,6 +267,8 @@ export async function updateInvoiceStatus(id: string, status: string) {
   })
 
   revalidatePath('/dashboard/finance/invoices')
+  revalidatePath('/dashboard/finance/accounts')
+  revalidatePath('/dashboard/reports')
   return serializeDecimal(invoice)
 }
 
@@ -250,9 +283,37 @@ export async function deleteInvoice(id: string) {
   if (!existing) throw new Error('Invoice not found')
   if (existing.status === 'PAID') throw new Error('Cannot delete a paid invoice')
 
-  await prisma.invoice.update({
-    where: { id },
-    data: { deletedAt: new Date(), deletedBy: userId }
+  await prisma.$transaction(async (tx) => {
+    await tx.invoice.update({
+      where: { id },
+      data: { deletedAt: new Date(), deletedBy: userId, status: 'VOID' }
+    })
+
+    // Void any posted GL transaction for this invoice so P&L, AR, and Trial Balance stay accurate
+    const glTx = await tx.transaction.findFirst({
+      where: {
+        organizationId: orgId,
+        referenceNumber: existing.invoiceNumber,
+        status: 'POSTED',
+        deletedAt: null,
+      },
+      include: { entries: true },
+    })
+
+    if (glTx) {
+      await tx.transaction.update({
+        where: { id: glTx.id },
+        data: { status: 'VOID', deletedAt: new Date(), updatedBy: userId },
+      })
+
+      for (const entry of glTx.entries) {
+        const delta = new Decimal(entry.debit).sub(new Decimal(entry.credit))
+        await tx.account.update({
+          where: { id: entry.accountId },
+          data: { balance: { decrement: delta } },
+        })
+      }
+    }
   })
 
   await logAudit({
@@ -265,5 +326,7 @@ export async function deleteInvoice(id: string) {
   })
 
   revalidatePath('/dashboard/finance/invoices')
+  revalidatePath('/dashboard/finance/accounts')
+  revalidatePath('/dashboard/reports')
   return { success: true }
 }

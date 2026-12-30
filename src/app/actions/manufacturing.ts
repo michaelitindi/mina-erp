@@ -133,11 +133,22 @@ export async function createWorkOrder(input: CreateWorkOrderInput) {
   const validated = createWorkOrderSchema.parse(input)
   const workOrderNumber = await generateWONumber(orgId)
 
+  let resolvedProductId = validated.productId || null
+  if (!resolvedProductId && validated.bomId) {
+    const bom = await prisma.billOfMaterials.findFirst({
+      where: { id: validated.bomId, organizationId: orgId },
+      select: { productId: true },
+    })
+    if (bom?.productId) {
+      resolvedProductId = bom.productId
+    }
+  }
+
   const workOrder = await prisma.workOrder.create({
     data: {
       workOrderNumber,
       bomId: validated.bomId,
-      productId: validated.productId,
+      productId: resolvedProductId,
       quantity: new Decimal(validated.quantity),
       priority: validated.priority,
       plannedStart: validated.plannedStart,
@@ -273,8 +284,9 @@ export async function updateWorkOrderStatus(id: string, status: string) {
         }
       }
 
-      // 2. Receive finished product
-      if (existing.productId && targetWarehouseId) {
+      // 2. Receive finished product (fallback to BOM's finished product if workOrder.productId is null)
+      const finishedProductId = existing.productId || existing.bom?.productId
+      if (finishedProductId && targetWarehouseId) {
         lastNum++
         const movementNumber = `SM-${String(lastNum).padStart(6, '0')}`
 
@@ -283,7 +295,7 @@ export async function updateWorkOrderStatus(id: string, status: string) {
           data: {
             organizationId: orgId,
             movementNumber,
-            productId: existing.productId,
+            productId: finishedProductId,
             type: 'IN',
             reason: 'MANUFACTURING',
             quantity: new Decimal(existing.quantity),
@@ -299,13 +311,13 @@ export async function updateWorkOrderStatus(id: string, status: string) {
         await tx.stockLevel.upsert({
           where: {
             productId_warehouseId: {
-              productId: existing.productId,
+              productId: finishedProductId,
               warehouseId: targetWarehouseId
             }
           },
           create: {
             organizationId: orgId,
-            productId: existing.productId,
+            productId: finishedProductId,
             warehouseId: targetWarehouseId,
             quantity: new Decimal(existing.quantity),
             availableQty: new Decimal(existing.quantity),

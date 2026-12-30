@@ -26,9 +26,9 @@ export default async function PaymentsPage() {
 
   const invoices = invoicesResult.items
 
-  // Filter unpaid invoices and bills for the create payment modal
+  // Filter unpaid invoices and approved/overdue bills for the create payment modal
   const unpaidInvoices = invoices.filter(invoice => invoice.status !== 'PAID' && invoice.status !== 'VOID')
-  const unpaidBills = bills.filter(bill => bill.status !== 'PAID' && bill.status !== 'VOID')
+  const unpaidBills = bills.filter(bill => bill.status === 'APPROVED' || bill.status === 'OVERDUE')
 
   const stats = {
     total: payments.length,

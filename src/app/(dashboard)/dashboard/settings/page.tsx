@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import Link from 'next/link'
-import { Shield, CreditCard, Settings, Building2, Users, Bell, Cpu, KeyRound } from 'lucide-react'
+import { Shield, CreditCard, Settings, Building2, Users, Bell, Cpu, KeyRound, Webhook } from 'lucide-react'
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
 
@@ -53,6 +53,13 @@ export default async function SettingsPage() {
           href: '/dashboard/settings/api-keys',
           icon: KeyRound,
           color: 'text-emerald-400 bg-emerald-400/10'
+        },
+        {
+          name: 'Outbound Webhooks',
+          description: 'Send signed real-time ERP events to external services',
+          href: '/dashboard/settings/webhooks',
+          icon: Webhook,
+          color: 'text-amber-400 bg-amber-400/10'
         },
       ]
     },

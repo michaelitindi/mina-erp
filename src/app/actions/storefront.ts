@@ -3,6 +3,8 @@
 import { prisma } from '@/lib/prisma'
 import { z } from 'zod'
 import { Decimal } from '@prisma/client/runtime/library'
+import { serializeDecimal } from '@/lib/utils'
+import { COUNTRY_REGISTRY } from '@/lib/countries/registry'
 
 // Public store access - no auth required
 export async function getPublicStore(slug: string) {
@@ -66,17 +68,18 @@ export async function getPublicProducts(storeSlug: string, options?: {
     prisma.onlineProduct.count({ where })
   ])
 
-  return { products, total }
+  return serializeDecimal({ products, total })
 }
 
 export async function getPublicProduct(storeSlug: string, productSlug: string) {
   const store = await prisma.onlineStore.findFirst({ where: { slug: storeSlug, isActive: true } })
   if (!store) return null
 
-  return prisma.onlineProduct.findFirst({
+  const product = await prisma.onlineProduct.findFirst({
     where: { storeId: store.id, slug: productSlug, isActive: true },
     include: { category: { select: { name: true, slug: true } } }
   })
+  return serializeDecimal(product)
 }
 
 export async function getPublicCategories(storeSlug: string) {
@@ -120,7 +123,10 @@ async function generateOrderNumber(storeId: string): Promise<string> {
 export async function createGuestOrder(input: CheckoutInput & { baseUrl: string }) {
   const validated = checkoutSchema.parse(input)
   
-  const store = await prisma.onlineStore.findFirst({ where: { slug: validated.storeSlug, isActive: true } })
+  const store = await prisma.onlineStore.findFirst({
+    where: { slug: validated.storeSlug, isActive: true },
+    include: { organization: { select: { country: true } } },
+  })
   if (!store) throw new Error('Store not found')
 
   // Fetch all products and validate
@@ -156,8 +162,10 @@ export async function createGuestOrder(input: CheckoutInput & { baseUrl: string 
     }
   })
 
-  const taxRate = store.taxEnabled ? 0.16 : 0 // 16% tax
-  const taxAmount = subtotal * taxRate
+  const countryCode = (store.organization?.country || 'US').toUpperCase()
+  const countryTaxRate = COUNTRY_REGISTRY[countryCode]?.tax.defaultRate ?? 0
+  const taxRate = store.taxEnabled ? countryTaxRate / 100 : 0
+  const taxAmount = Number((subtotal * taxRate).toFixed(2))
   const shippingAmount = store.shippingEnabled ? 10 : 0 // Flat $10 shipping
   const totalAmount = subtotal + taxAmount + shippingAmount
 
